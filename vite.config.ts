@@ -10,6 +10,7 @@ import { viteSingleFile } from 'vite-plugin-singlefile'
 export default defineConfig(({ mode }) => {
   const preview = mode === 'preview'
   return {
+    server: { port: 3000 },
     plugins: [
       react(),
       tailwindcss(),
