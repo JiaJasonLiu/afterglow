@@ -33,9 +33,11 @@ export default function App() {
   const openItem = (id: string) => setOpenId(id);
 
   return (
-    <div className="mx-auto min-h-dvh max-w-md">
+    <div className="mx-auto min-h-dvh max-w-md pt-[env(safe-area-inset-top)]">
+      {/* iOS draws the page under the status bar (black-translucent); this keeps scrolled content from showing through it */}
+      <div aria-hidden className="fixed inset-x-0 top-0 z-50 h-[env(safe-area-inset-top)] bg-ink" />
       {syncNotice && (
-        <div className="sticky top-0 z-50 flex items-start gap-2 border-b border-line bg-panel-2 px-4 pt-[max(env(safe-area-inset-top),0.6rem)] pb-2.5 text-sm">
+        <div className="sticky top-[env(safe-area-inset-top)] z-50 flex items-start gap-2 border-b border-line bg-panel-2 px-4 py-2.5 text-sm">
           <p className="flex-1">{syncNotice}</p>
           <button onClick={() => setSyncNotice('')} aria-label="Dismiss" className="text-dim">
             <X size={16} />
@@ -55,17 +57,17 @@ export default function App() {
 
       {!openId && (
         <nav className="fixed inset-x-0 bottom-0 z-40">
-          <div className="mx-auto flex max-w-md justify-around border-t border-line bg-panel/90 px-2 pt-2 pb-[max(env(safe-area-inset-bottom),0.6rem)] backdrop-blur-md">
+          <div className="mx-auto flex max-w-md justify-around border-t border-line bg-panel/90 px-2 pt-2 pb-[max(calc(env(safe-area-inset-bottom)_-_14px),0.6rem)] backdrop-blur-md">
             {TABS.map(({ id, label, icon: Icon }) => {
               const active = tab === id;
               return (
                 <button
                   key={id}
                   onClick={() => setTab(id)}
-                  className="flex w-16 flex-col items-center gap-0.5 transition-transform active:scale-90"
+                  className="flex w-20 flex-col items-center gap-1 transition-transform active:scale-90"
                 >
-                  <Icon size={22} className={active ? 'text-ember' : 'text-dim'} strokeWidth={active ? 2.4 : 2} />
-                  <span className={`text-[10px] font-semibold ${active ? 'glow-text' : 'text-dim'}`}>{label}</span>
+                  <Icon size={26} className={active ? 'text-ember' : 'text-dim'} strokeWidth={active ? 2.4 : 2} />
+                  <span className={`text-xs font-semibold ${active ? 'glow-text' : 'text-dim'}`}>{label}</span>
                 </button>
               );
             })}
