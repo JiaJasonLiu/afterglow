@@ -45,6 +45,11 @@ function memoryStore(): SyncStore & { doc: LibraryDoc } {
     assert.equal((await call('PUT', bad)).status, 400, JSON.stringify(bad));
   }
   assert.equal((await call('DELETE')).status, 405);
+
+  // the deployed handler checks the session before touching Redis
+  process.env.SESSION_SECRET = 'test-secret';
+  const { GET: deployedGet } = await import('../api/sync.ts');
+  assert.equal((await deployedGet(new Request('https://t/api/sync'))).status, 401);
   console.log('✓ sync handler tests passed');
 }
 

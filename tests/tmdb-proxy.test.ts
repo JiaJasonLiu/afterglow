@@ -1,6 +1,7 @@
 // TMDB proxy (api/tmdb.ts) — upstream fetch is stubbed, no network.
 import assert from 'node:assert/strict';
 import { GET } from '../api/tmdb.ts';
+import { COOKIE, createSession } from '../api/_lib/session.ts';
 
 let lastUrl = '';
 let lastInit: RequestInit | undefined;
@@ -14,7 +15,15 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   });
 }) as typeof fetch;
 
-const call = (qs: string) => GET(new Request(`https://afterglow.test/api/tmdb?${qs}`));
+process.env.SESSION_SECRET = 'test-secret';
+const cookie = `${COOKIE}=${await createSession('test-secret')}`;
+const call = (qs: string, headers: HeadersInit = { cookie }) =>
+  GET(new Request(`https://afterglow.test/api/tmdb?${qs}`, { headers }));
+
+// no session: refused before TMDB is ever called, even if middleware was skipped
+lastUrl = '';
+assert.equal((await call('path=/movie/1', {})).status, 401);
+assert.equal(lastUrl, '');
 
 // missing key fails closed
 delete process.env.TMDB_API_KEY;

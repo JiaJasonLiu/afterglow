@@ -2,8 +2,10 @@
 // GET  /api/sync                          -> { version, items }
 // PUT  /api/sync { baseVersion, items }   -> { version } | 409 { version, items }
 // A PUT only lands if baseVersion matches the stored version, so a stale tab
-// can't overwrite newer edits from another device. Sits behind middleware.ts.
+// can't overwrite newer edits from another device. Requires a signed-in session
+// (checked here and in middleware.ts).
 import { Redis } from '@upstash/redis';
+import { requireSession } from './_lib/session.js';
 
 export interface LibraryDoc {
   version: number;
@@ -65,5 +67,9 @@ export async function handleSync(req: Request, store: SyncStore): Promise<Respon
 }
 
 let store: SyncStore | undefined;
-const handler = (req: Request) => handleSync(req, (store ??= redisStore()));
+async function handler(req: Request): Promise<Response> {
+  const denied = await requireSession(req);
+  if (denied) return denied;
+  return handleSync(req, (store ??= redisStore()));
+}
 export { handler as GET, handler as PUT };

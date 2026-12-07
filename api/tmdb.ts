@@ -1,7 +1,8 @@
 // ─── TMDB proxy: the key lives in TMDB_API_KEY and never reaches the browser ──
 // Usage: GET /api/tmdb?path=/search/multi&query=frieren
 // Accepts a v3 api_key (32-char hex) or a v4 read token (JWT starting with "ey").
-// Sits behind middleware.ts, so only a signed-in session can reach it.
+// Requires a signed-in session (checked here and in middleware.ts).
+import { requireSession } from './_lib/session.js';
 
 const BASE = 'https://api.themoviedb.org/3';
 // Only the endpoints Afterglow calls, so this can't be used as a general TMDB relay
@@ -11,6 +12,9 @@ const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 export async function GET(req: Request): Promise<Response> {
+  const denied = await requireSession(req);
+  if (denied) return denied;
+
   const apiKey = process.env.TMDB_API_KEY;
   if (!apiKey) return json(500, { error: 'Server not configured: set TMDB_API_KEY.' });
 
