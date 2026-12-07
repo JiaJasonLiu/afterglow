@@ -1,26 +1,17 @@
 // ─── TMDB client (pure TS) ───────────────────────────────────────────────────
-// Supports both auth styles: a v3 api_key (32-char hex) or a v4 read token
-// (long JWT starting with "ey", sent as a Bearer header).
+// Talks to our own /api/tmdb proxy, which adds the API key server-side.
 
 import type { MediaItem, MediaType, SeasonInfo } from './types.ts';
 
-const BASE = 'https://api.themoviedb.org/3';
 export const IMG = (path: string, size = 'w342') => `https://image.tmdb.org/t/p/${size}${path}`;
 
-function authFetch(apiKey: string, path: string, params: Record<string, string> = {}): Promise<Response> {
-  const url = new URL(BASE + path);
-  const isV4 = apiKey.startsWith('ey');
-  if (!isV4) url.searchParams.set('api_key', apiKey);
-  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  return fetch(url.toString(), {
-    headers: isV4 ? { Authorization: `Bearer ${apiKey}` } : undefined,
-  });
-}
-
-async function getJson<T>(apiKey: string, path: string, params?: Record<string, string>): Promise<T> {
-  const res = await authFetch(apiKey, path, params);
-  if (res.status === 401) throw new Error('TMDB rejected the API key. Check it in Settings.');
-  if (!res.ok) throw new Error(`TMDB error ${res.status}`);
+async function getJson<T>(path: string, params: Record<string, string> = {}): Promise<T> {
+  const res = await fetch(`/api/tmdb?${new URLSearchParams({ path, ...params })}`);
+  if (res.status === 401) throw new Error('Signed out. Reload the page to sign in again.');
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error ?? `TMDB error ${res.status}`);
+  }
   return res.json() as Promise<T>;
 }
 
@@ -57,8 +48,8 @@ const looksAnime = (r: { genre_ids?: number[]; genres?: { id: number }[]; origin
   return animation && jp;
 };
 
-export async function searchMulti(apiKey: string, query: string): Promise<SearchResult[]> {
-  const data = await getJson<{ results: TmdbMultiResult[] }>(apiKey, '/search/multi', {
+export async function searchMulti(query: string): Promise<SearchResult[]> {
+  const data = await getJson<{ results: TmdbMultiResult[] }>('/search/multi', {
     query,
     include_adult: 'false',
   });
@@ -108,14 +99,14 @@ interface TmdbMovie {
   runtime?: number | null;
 }
 
-async function fetchSeasons(apiKey: string, tvId: number, seasonNumbers: number[]): Promise<SeasonInfo[]> {
+async function fetchSeasons(tvId: number, seasonNumbers: number[]): Promise<SeasonInfo[]> {
   // fetch in small parallel batches to be polite to the API
   const out: SeasonInfo[] = [];
   const batchSize = 5;
   for (let i = 0; i < seasonNumbers.length; i += batchSize) {
     const batch = seasonNumbers.slice(i, i + batchSize);
     const results = await Promise.all(
-      batch.map((n) => getJson<TmdbSeason>(apiKey, `/tv/${tvId}/season/${n}`)),
+      batch.map((n) => getJson<TmdbSeason>(`/tv/${tvId}/season/${n}`)),
     );
     for (const s of results) {
       out.push({
@@ -134,9 +125,9 @@ async function fetchSeasons(apiKey: string, tvId: number, seasonNumbers: number[
 }
 
 /** Build a full MediaItem (without status/rating — the store sets those) */
-export async function fetchFullItem(apiKey: string, type: MediaType, tmdbId: number): Promise<Omit<MediaItem, 'status' | 'rating' | 'note' | 'addedAt'>> {
+export async function fetchFullItem(type: MediaType, tmdbId: number): Promise<Omit<MediaItem, 'status' | 'rating' | 'note' | 'addedAt'>> {
   if (type === 'movie') {
-    const m = await getJson<TmdbMovie>(apiKey, `/movie/${tmdbId}`);
+    const m = await getJson<TmdbMovie>(`/movie/${tmdbId}`);
     return {
       id: `movie-${m.id}`,
       tmdbId: m.id,
@@ -151,9 +142,9 @@ export async function fetchFullItem(apiKey: string, type: MediaType, tmdbId: num
       runtime: m.runtime ?? undefined,
     };
   }
-  const s = await getJson<TmdbShow>(apiKey, `/tv/${tmdbId}`);
+  const s = await getJson<TmdbShow>(`/tv/${tmdbId}`);
   const seasonNumbers = (s.seasons ?? []).map((x) => x.season_number);
-  const seasons = await fetchSeasons(apiKey, s.id, seasonNumbers);
+  const seasons = await fetchSeasons(s.id, seasonNumbers);
   return {
     id: `tv-${s.id}`,
     tmdbId: s.id,

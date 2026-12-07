@@ -16,7 +16,7 @@ import {
 
 type Listener = () => void;
 
-let state: AppState = { ready: false, apiKey: '', items: {}, posterUrls: {} };
+let state: AppState = { ready: false, items: {}, posterUrls: {}, syncNotice: '' };
 const listeners = new Set<Listener>();
 
 export function getState(): AppState {
@@ -33,18 +33,55 @@ function setState(patch: Partial<AppState>) {
   listeners.forEach((fn) => fn());
 }
 
+// Sync (sync.ts) subscribes here to hear about edits made on this device
+let localChangeListener: (() => void) | null = null;
+export function onLocalChange(fn: () => void) {
+  localChangeListener = fn;
+}
+
 function putItem(item: MediaItem) {
   setState({ items: { ...state.items, [item.id]: item } });
   void idb.set(STORE_LIBRARY, item.id, item);
+  localChangeListener?.();
+}
+
+function cachePoster(id: string, posterPath: string) {
+  void fetchPosterBlob(posterPath).then((blob) => {
+    if (!blob) return;
+    void idb.set(STORE_POSTERS, id, blob);
+    setState({ posterUrls: { ...state.posterUrls, [id]: URL.createObjectURL(blob) } });
+  });
+}
+
+/** Replace the whole library with the synced copy. Not a local edit, so it doesn't trigger a push. */
+export async function replaceLibrary(items: MediaItem[]): Promise<void> {
+  const map: Record<string, MediaItem> = {};
+  for (const it of items) map[it.id] = it;
+
+  const posterUrls = { ...state.posterUrls };
+  for (const id of Object.keys(posterUrls)) {
+    if (map[id]) continue;
+    URL.revokeObjectURL(posterUrls[id]);
+    delete posterUrls[id];
+    void idb.del(STORE_POSTERS, id);
+  }
+  setState({ items: map, posterUrls });
+
+  await idb.clear(STORE_LIBRARY);
+  await Promise.all(items.map((it) => idb.set(STORE_LIBRARY, it.id, it)));
+  for (const it of items) if (it.posterPath && !posterUrls[it.id]) cachePoster(it.id, it.posterPath);
+}
+
+export function setSyncNotice(syncNotice: string) {
+  setState({ syncNotice });
 }
 
 // ─── Boot ────────────────────────────────────────────────────────────────────
 
 export async function init(): Promise<void> {
-  const [apiKey, items] = await Promise.all([
-    idb.get<string>(STORE_META, 'tmdbApiKey'),
-    idb.getAll<MediaItem>(STORE_LIBRARY),
-  ]);
+  const items = await idb.getAll<MediaItem>(STORE_LIBRARY);
+  // the TMDB key now lives on the server; drop any copy older versions stored here
+  void idb.del(STORE_META, 'tmdbApiKey');
   const map: Record<string, MediaItem> = {};
   for (const it of items) map[it.id] = it;
 
@@ -57,14 +94,7 @@ export async function init(): Promise<void> {
     }),
   );
 
-  setState({ ready: true, apiKey: apiKey ?? '', items: map, posterUrls });
-}
-
-// ─── Settings ────────────────────────────────────────────────────────────────
-
-export function setApiKey(key: string) {
-  setState({ apiKey: key.trim() });
-  void idb.set(STORE_META, 'tmdbApiKey', key.trim());
+  setState({ ready: true, items: map, posterUrls });
 }
 
 // ─── Library actions ─────────────────────────────────────────────────────────
@@ -75,7 +105,7 @@ export function hasItem(type: string, tmdbId: number): boolean {
 
 /** Add from a search result: fetch full details + cache poster. */
 export async function addFromSearch(result: SearchResult): Promise<MediaItem> {
-  const full = await fetchFullItem(state.apiKey, result.type, result.tmdbId);
+  const full = await fetchFullItem(result.type, result.tmdbId);
   const item: MediaItem = {
     ...full,
     status: 'plan',
@@ -85,13 +115,7 @@ export async function addFromSearch(result: SearchResult): Promise<MediaItem> {
   };
   putItem(item);
 
-  if (item.posterPath) {
-    void fetchPosterBlob(item.posterPath).then((blob) => {
-      if (!blob) return;
-      void idb.set(STORE_POSTERS, item.id, blob);
-      setState({ posterUrls: { ...state.posterUrls, [item.id]: URL.createObjectURL(blob) } });
-    });
-  }
+  if (item.posterPath) cachePoster(item.id, item.posterPath);
   return item;
 }
 
@@ -106,6 +130,7 @@ export function removeItem(id: string) {
   setState({ items, posterUrls });
   void idb.del(STORE_LIBRARY, id);
   void idb.del(STORE_POSTERS, id);
+  localChangeListener?.();
 }
 
 export function setStatus(id: string, status: WatchStatus) {
@@ -232,17 +257,13 @@ export function mergeRefresh(
 export async function refreshItem(id: string): Promise<number> {
   const existing = state.items[id];
   if (!existing) return 0;
-  const fresh = await fetchFullItem(state.apiKey, existing.type, existing.tmdbId);
+  const fresh = await fetchFullItem(existing.type, existing.tmdbId);
   const { item, newEpisodes } = mergeRefresh(existing, fresh);
   putItem(item);
 
   // re-cache poster if the artwork changed or we never got the blob
   if (item.posterPath && (item.posterPath !== existing.posterPath || !state.posterUrls[id])) {
-    void fetchPosterBlob(item.posterPath).then((blob) => {
-      if (!blob) return;
-      void idb.set(STORE_POSTERS, id, blob);
-      setState({ posterUrls: { ...state.posterUrls, [id]: URL.createObjectURL(blob) } });
-    });
+    cachePoster(id, item.posterPath);
   }
   return newEpisodes;
 }
@@ -264,13 +285,7 @@ export async function importJson(json: string): Promise<number> {
   }
   for (const item of data.items) {
     putItem(item);
-    if (item.posterPath && !state.posterUrls[item.id]) {
-      void fetchPosterBlob(item.posterPath).then((blob) => {
-        if (!blob) return;
-        void idb.set(STORE_POSTERS, item.id, blob);
-        setState({ posterUrls: { ...state.posterUrls, [item.id]: URL.createObjectURL(blob) } });
-      });
-    }
+    if (item.posterPath && !state.posterUrls[item.id]) cachePoster(item.id, item.posterPath);
   }
   return data.items.length;
 }
@@ -279,4 +294,5 @@ export async function clearAll(): Promise<void> {
   for (const url of Object.values(state.posterUrls)) URL.revokeObjectURL(url);
   await Promise.all([idb.clear(STORE_LIBRARY), idb.clear(STORE_POSTERS)]);
   setState({ items: {}, posterUrls: {} });
+  localChangeListener?.();
 }

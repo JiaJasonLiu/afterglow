@@ -1,0 +1,134 @@
+// Library sync: the /api/sync handler and the client engine, wired together
+// in-process (fake IndexedDB, fetch routed straight into the handler).
+import 'fake-indexeddb/auto';
+import assert from 'node:assert/strict';
+import { handleSync, type LibraryDoc, type SyncStore } from '../api/sync.ts';
+import type { MediaItem } from '../src/engine/types.ts';
+
+// In-memory stand-in for Redis with the same check-and-set rule
+function memoryStore(): SyncStore & { doc: LibraryDoc } {
+  const s = {
+    doc: { version: 0, items: [] } as LibraryDoc,
+    async read() { return structuredClone(s.doc); },
+    async write(base: number, items: unknown[]) {
+      if (base !== s.doc.version) return null;
+      s.doc = { version: s.doc.version + 1, items: structuredClone(items) };
+      return s.doc.version;
+    },
+  };
+  return s;
+}
+
+// ─── Server handler ─────────────────────────────────────────────────────────
+{
+  const store = memoryStore();
+  const call = (method: string, body?: unknown) =>
+    handleSync(new Request('https://t/api/sync', { method, body: body === undefined ? undefined : JSON.stringify(body) }), store);
+
+  assert.deepEqual(await (await call('GET')).json(), { version: 0, items: [] });
+  let res = await call('PUT', { baseVersion: 0, items: [{ id: 'a' }] });
+  assert.deepEqual(await res.json(), { version: 1 });
+
+  // stale base version is refused and gets the current doc back
+  res = await call('PUT', { baseVersion: 0, items: [] });
+  assert.equal(res.status, 409);
+  assert.deepEqual(await res.json(), { version: 1, items: [{ id: 'a' }] });
+
+  // two writers racing from the same base: exactly one wins
+  const results = await Promise.all([
+    call('PUT', { baseVersion: 1, items: [{ id: 'x' }] }),
+    call('PUT', { baseVersion: 1, items: [{ id: 'y' }] }),
+  ]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
+
+  for (const bad of [null, {}, { baseVersion: '1', items: [] }, { baseVersion: 1.5, items: [] }, { baseVersion: 1, items: {} }]) {
+    assert.equal((await call('PUT', bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await call('DELETE')).status, 405);
+  console.log('✓ sync handler tests passed');
+}
+
+// ─── Client engine ──────────────────────────────────────────────────────────
+(globalThis as any).document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+(globalThis as any).window = new EventTarget();
+URL.createObjectURL = () => 'blob:fake';
+URL.revokeObjectURL = () => {};
+
+const server = memoryStore();
+let offline = false;
+let signedOut = false;
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = String(input);
+  if (offline) throw new TypeError('fetch failed');
+  if (!url.startsWith('/api/sync')) return new Response(null, { status: 404 });
+  if (signedOut) return new Response(null, { status: 401 });
+  return handleSync(new Request('https://t' + url, init), server);
+}) as typeof fetch;
+
+const store = await import('../src/engine/store.ts');
+const { startSync, syncNow } = await import('../src/engine/sync.ts');
+
+const movie = (id: number, over: Partial<MediaItem> = {}): MediaItem => ({
+  id: `movie-${id}`, tmdbId: id, type: 'movie', isAnime: false, title: `Movie ${id}`,
+  overview: '', genres: [], status: 'plan', rating: 0, note: '', addedAt: 1, ...over,
+});
+const serverItems = () => server.doc.items as MediaItem[];
+
+// existing local library is uploaded on first sync
+await store.importJson(JSON.stringify({ app: 'afterglow', items: [movie(1), movie(2)] }));
+await store.init();
+await startSync();
+assert.equal(server.doc.version, 1);
+assert.deepEqual(serverItems().map((i) => i.id).sort(), ['movie-1', 'movie-2']);
+
+// local edit is pushed
+store.setRating('movie-1', 4);
+await syncNow();
+assert.equal(server.doc.version, 2);
+assert.equal(serverItems().find((i) => i.id === 'movie-1')!.rating, 4);
+
+// another device's change is pulled in, including a delete
+server.doc = { version: 3, items: [movie(1, { rating: 4, note: 'from phone' }), movie(3)] };
+await syncNow();
+assert.deepEqual(Object.keys(store.getState().items).sort(), ['movie-1', 'movie-3']);
+assert.equal(store.getState().items['movie-1'].note, 'from phone');
+
+// stale tab: server moved on, local edit is refused, server copy wins, user is told
+server.doc = { version: 4, items: [movie(1, { rating: 5 })] };
+store.setNote('movie-1', 'stale edit');
+await syncNow();
+assert.equal(server.doc.version, 4);
+assert.equal(store.getState().items['movie-1'].note, '');
+assert.equal(store.getState().items['movie-1'].rating, 5);
+assert.match(store.getState().syncNotice, /another device/);
+store.setSyncNotice('');
+
+// offline edit is kept and pushed once the network is back; the offline notice clears
+offline = true;
+store.setRating('movie-1', 2);
+await syncNow();
+assert.match(store.getState().syncNotice, /Offline/);
+assert.equal(server.doc.version, 4);
+offline = false;
+await syncNow();
+assert.equal(server.doc.version, 5);
+assert.equal(serverItems()[0].rating, 2);
+assert.equal(store.getState().syncNotice, '');
+
+// signed out: told to sign in, nothing lost
+signedOut = true;
+store.setRating('movie-1', 3);
+await syncNow();
+assert.match(store.getState().syncNotice, /Signed out/);
+signedOut = false;
+await syncNow();
+assert.equal(serverItems()[0].rating, 3);
+
+// server wiped (version back to 0): this device re-uploads instead of emptying itself
+server.doc = { version: 0, items: [] };
+await syncNow();
+assert.equal(server.doc.version, 1);
+assert.equal(serverItems()[0].id, 'movie-1');
+
+console.log('✓ sync client tests passed');
+process.exit(0); // don't wait on the pending debounce timer

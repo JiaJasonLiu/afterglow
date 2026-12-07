@@ -1,1 +1,1 @@
-{"root":["./vite.config.ts"],"version":"5.6.3"}
+{"root":["./vite.config.ts","./middleware.ts","./api/sync.ts","./api/tmdb.ts"],"version":"5.6.3"}

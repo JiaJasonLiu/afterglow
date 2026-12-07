@@ -1,1 +1,5 @@
 /node_modules
+dist/
+dist-preview/
+.vercel/
+tests/.*.mjs

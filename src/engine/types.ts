@@ -76,10 +76,11 @@ export const epKey = (season: number, episode: number) => `s${season}e${episode}
 
 export interface AppState {
   ready: boolean;
-  apiKey: string;
   items: Record<string, MediaItem>;
   /** object URLs for cached poster blobs, keyed by item id */
   posterUrls: Record<string, string>;
+  /** message from sync for the user, '' when there's nothing to say */
+  syncNotice: string;
 }
 
 // ─── Derived helpers ─────────────────────────────────────────────────────────

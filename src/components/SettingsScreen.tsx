@@ -1,20 +1,12 @@
 import { useRef, useState } from 'react';
-import { Download, ExternalLink, Trash2, Upload } from 'lucide-react';
+import { Download, LogOut, Trash2, Upload } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
-import { clearAll, exportJson, importJson, setApiKey } from '../engine/store.ts';
+import { clearAll, exportJson, importJson } from '../engine/store.ts';
 
 export function SettingsScreen() {
-  const { apiKey, items } = useStore();
-  const [draft, setDraft] = useState(apiKey);
-  const [saved, setSaved] = useState(false);
+  const { items } = useStore();
   const [message, setMessage] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
-
-  const save = () => {
-    setApiKey(draft);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 1500);
-  };
 
   const doExport = () => {
     const blob = new Blob([exportJson()], { type: 'application/json' });
@@ -43,37 +35,21 @@ export function SettingsScreen() {
       </header>
 
       <div className="rounded-2xl border border-line bg-panel p-4">
-        <p className="font-semibold">TMDB API key</p>
-        <p className="mt-1 text-sm text-dim">
-          Powers search and episode data. Free from themoviedb.org — either the v3 key or the v4 read
-          token works. Stored only on this device.
-        </p>
-        <input
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Paste your key"
-          className="mt-3 w-full rounded-xl border border-line bg-panel-2 p-3 font-mono text-sm outline-none placeholder:font-sans placeholder:text-dim focus:border-ember"
-        />
-        <div className="mt-3 flex items-center gap-3">
-          <button onClick={save} className="glow-gradient rounded-full px-5 py-2 font-semibold text-ink transition-transform active:scale-95">
-            {saved ? 'Saved ✓' : 'Save key'}
-          </button>
-          <a
-            href="https://www.themoviedb.org/settings/api"
-            target="_blank"
-            rel="noreferrer"
-            className="flex items-center gap-1 text-sm text-dim underline underline-offset-2"
-          >
-            Get a key <ExternalLink size={13} />
-          </a>
-        </div>
+        <p className="font-semibold">Account</p>
+        <p className="mt-1 text-sm text-dim">Signed in on this device. Search uses the server's TMDB key.</p>
+        <a
+          href="/logout"
+          className="mt-3 inline-flex items-center gap-2 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold"
+        >
+          <LogOut size={16} /> Sign out
+        </a>
       </div>
 
       <div className="mt-3 rounded-2xl border border-line bg-panel p-4">
         <p className="font-semibold">Your data</p>
         <p className="mt-1 text-sm text-dim">
-          {Object.keys(items).length} titles live in this browser's storage. Back up or move devices with
-          a JSON export.
+          {Object.keys(items).length} titles, synced across every device you sign in on. Export a JSON
+          copy as a backup.
         </p>
         <div className="mt-3 flex gap-2">
           <button onClick={doExport} className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-line py-2.5 text-sm font-semibold">
@@ -104,7 +80,7 @@ export function SettingsScreen() {
         <p className="font-semibold text-rose">Danger zone</p>
         <button
           onClick={() => {
-            if (confirm('Delete every title, check-in, and note? This cannot be undone.')) void clearAll();
+            if (confirm('Delete every title, check-in, and note on ALL your devices? This cannot be undone.')) void clearAll();
           }}
           className="mt-3 flex items-center gap-2 rounded-xl border border-rose/40 px-4 py-2.5 text-sm font-semibold text-rose"
         >
@@ -113,7 +89,7 @@ export function SettingsScreen() {
       </div>
 
       <p className="mt-6 text-center font-mono text-[11px] text-dim">
-        Afterglow · local-first · data never leaves your device (except TMDB lookups)
+        Afterglow · synced to your own private server
       </p>
     </div>
   );

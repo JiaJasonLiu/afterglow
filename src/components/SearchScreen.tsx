@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, KeyRound, Loader2, Plus, SearchIcon } from 'lucide-react';
+import { Check, Loader2, Plus, SearchIcon } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
 import { searchMulti, IMG, type SearchResult } from '../engine/tmdb.ts';
 import { addFromSearch } from '../engine/store.ts';
@@ -58,10 +58,8 @@ function ResultRow({
   );
 }
 
-export function SearchScreen({
-  onOpenItem, onGoSettings,
-}: { onOpenItem: (id: string) => void; onGoSettings: () => void }) {
-  const { apiKey, items } = useStore();
+export function SearchScreen({ onOpenItem }: { onOpenItem: (id: string) => void }) {
+  const { items } = useStore();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -70,7 +68,7 @@ export function SearchScreen({
 
   useEffect(() => {
     const q = query.trim();
-    if (!q || !apiKey) {
+    if (!q) {
       setResults([]);
       setSearching(false);
       return;
@@ -79,7 +77,7 @@ export function SearchScreen({
     const mySeq = ++seq.current;
     const t = setTimeout(async () => {
       try {
-        const res = await searchMulti(apiKey, q);
+        const res = await searchMulti(q);
         if (seq.current !== mySeq) return;
         setResults(res);
         setError('');
@@ -91,22 +89,7 @@ export function SearchScreen({
       }
     }, 300);
     return () => clearTimeout(t);
-  }, [query, apiKey]);
-
-  if (!apiKey) {
-    return (
-      <div className="flex flex-col items-center px-6 pt-24 text-center">
-        <KeyRound size={36} className="text-dim" />
-        <p className="mt-4 text-lg font-semibold">One quick setup step</p>
-        <p className="mt-1 max-w-70 text-sm text-dim">
-          Search is powered by TMDB. Add your free API key in Settings and everything unlocks.
-        </p>
-        <button onClick={onGoSettings} className="glow-gradient mt-5 rounded-full px-5 py-2.5 font-semibold text-ink">
-          Open Settings
-        </button>
-      </div>
-    );
-  }
+  }, [query]);
 
   return (
     <div className="px-4">

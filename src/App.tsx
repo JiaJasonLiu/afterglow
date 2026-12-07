@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { BarChart3, LibraryBig, Search, Settings } from 'lucide-react';
+import { BarChart3, LibraryBig, Search, Settings, X } from 'lucide-react';
 import { useStore } from './hooks/useStore.ts';
+import { setSyncNotice } from './engine/store.ts';
 import { LibraryScreen } from './components/LibraryScreen.tsx';
 import { SearchScreen } from './components/SearchScreen.tsx';
 import { DetailScreen } from './components/DetailScreen.tsx';
@@ -17,7 +18,7 @@ const TABS: { id: Tab; label: string; icon: typeof LibraryBig }[] = [
 ];
 
 export default function App() {
-  const { ready } = useStore();
+  const { ready, syncNotice } = useStore();
   const [tab, setTab] = useState<Tab>('library');
   const [openId, setOpenId] = useState<string | null>(null);
 
@@ -33,12 +34,20 @@ export default function App() {
 
   return (
     <div className="mx-auto min-h-dvh max-w-md">
+      {syncNotice && (
+        <div className="sticky top-0 z-50 flex items-start gap-2 border-b border-line bg-panel-2 px-4 pt-[max(env(safe-area-inset-top),0.6rem)] pb-2.5 text-sm">
+          <p className="flex-1">{syncNotice}</p>
+          <button onClick={() => setSyncNotice('')} aria-label="Dismiss" className="text-dim">
+            <X size={16} />
+          </button>
+        </div>
+      )}
       {openId ? (
         <DetailScreen id={openId} onBack={() => setOpenId(null)} />
       ) : (
         <>
           {tab === 'library' && <LibraryScreen onOpenItem={openItem} onGoSearch={() => setTab('search')} />}
-          {tab === 'search' && <SearchScreen onOpenItem={openItem} onGoSettings={() => setTab('settings')} />}
+          {tab === 'search' && <SearchScreen onOpenItem={openItem} />}
           {tab === 'stats' && <StatsScreen />}
           {tab === 'settings' && <SettingsScreen />}
         </>

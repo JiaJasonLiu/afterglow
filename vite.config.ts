@@ -36,6 +36,8 @@ export default defineConfig(({ mode }) => {
               },
               workbox: {
                 globPatterns: ['**/*.{js,css,html,woff2,png}'],
+                // Served by the server, never by the cached app shell
+                navigateFallbackDenylist: [/^\/(login|logout|api)(\/|$)/],
                 runtimeCaching: [
                   {
                     // TMDB posters/backdrops: cache-first, they never change per URL
