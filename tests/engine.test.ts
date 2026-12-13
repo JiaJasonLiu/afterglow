@@ -1,7 +1,7 @@
 // Headless engine tests — pure logic, no DOM, no IndexedDB.
 import assert from 'node:assert/strict';
 import {
-  airedEpisodes, earlierUnwatched, epKey, hasAired, nextEpisode, progressOf, shortSeasonName, totalCount, watchedCount, minutesWatched,
+  airedEpisodes, completionStatus, earlierUnwatched, epKey, hasAired, nextEpisode, progressOf, shortSeasonName, totalCount, watchedCount, minutesWatched,
   type MediaItem,
 } from '../src/engine/types.ts';
 import { computeStats } from '../src/engine/stats.ts';
@@ -66,6 +66,14 @@ assert.deepEqual(gaps(show(), 2, 1), ['s1e1', 's1e2', 's1e3']);
 assert.deepEqual(gaps(s1, 1, 3), ['s1e2']);
 assert.deepEqual(gaps(show(), 1, 1), []);
 assert.deepEqual(gaps(show(), 0, 1), []);
+
+// completed follows what's watched; specials don't count
+const allMain = { [epKey(1,1)]: {at:1}, [epKey(1,2)]: {at:2}, [epKey(1,3)]: {at:3}, [epKey(2,1)]: {at:4} };
+assert.equal(completionStatus(show({ watched: allMain })), 'completed');
+assert.equal(completionStatus(show({ status: 'dropped', watched: allMain })), 'completed');
+assert.equal(completionStatus(show({ status: 'completed', watched: { [epKey(1,1)]: {at:1}, [epKey(0,1)]: {at:2} } })), 'watching');
+assert.equal(completionStatus(show({ status: 'completed', watched: { [epKey(0,1)]: {at:1} } })), 'plan');
+assert.equal(completionStatus(show({ status: 'onhold', watched: { [epKey(1,1)]: {at:1} } })), 'onhold');
 
 // runtime fallback: anime default 24min when episode runtime missing
 assert.equal(minutesWatched(done), 24 + 24 + 24 + 25);
@@ -135,6 +143,10 @@ assert.equal(nextEpisode(merged)!.season, 3);
 const { item: same, newEpisodes: zero } = mergeRefresh(old, { ...fresh, seasons: old.seasons });
 assert.equal(zero, 0);
 assert.equal(same.status, 'completed');
+
+// a show marked Completed by hand with episodes left goes back to Watching on refresh
+const { item: unfinished } = mergeRefresh(show({ status: 'completed', watched: { [epKey(1,1)]: {at:1} } }), { ...fresh, seasons: old.seasons });
+assert.equal(unfinished.status, 'watching');
 
 // a seasons episode group renumbers episodes: progress follows each episode to its new place
 const checkIn = (at: number) => ({ at });

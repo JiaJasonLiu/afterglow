@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Clapperboard, SlidersHorizontal, X } from 'lucide-react';
+import { Check, Clapperboard, Pause, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
 import {
   emotionById,
@@ -39,6 +39,12 @@ function matchesKind(item: MediaItem, kind: KindFilter): boolean {
 }
 
 const DEFAULT_KIND: KindFilter = 'all';
+const STATUS_BADGE: Partial<Record<WatchStatus, { label: string; icon: LucideIcon; className: string }>> = {
+  completed: { label: 'Completed', icon: Check, className: 'bg-ember text-ink' },
+  onhold: { label: 'On hold', icon: Pause, className: 'bg-cream text-ink' },
+  dropped: { label: 'Dropped', icon: X, className: 'bg-ink/70 text-dim backdrop-blur-sm' },
+};
+
 const DEFAULT_STATUS: StatusFilter = 'watching';
 
 const KIND_KEY = 'afterglow.library.kind';
@@ -174,6 +180,7 @@ function LibraryCard({
 }: { item: MediaItem; posterUrl?: string; onOpen: () => void }) {
   const progress = progressOf(item);
   const next = item.type === 'tv' ? nextEpisode(item) : null;
+  const badge = STATUS_BADGE[item.status];
   const glow = item.emotion ? emotionById(item.emotion).color : undefined;
 
   return (
@@ -193,8 +200,17 @@ function LibraryCard({
             ★ {item.rating}
           </span>
         )}
-        {progress > 0 && progress < 1 && (
-          <ProgressBar value={progress} className="absolute right-2 bottom-2 left-2 h-1.5 bg-ink/60" />
+        {badge ? (
+          <span
+            aria-label={badge.label}
+            className={`absolute bottom-2 left-2 flex h-6 w-6 items-center justify-center rounded-full shadow-md ${badge.className}`}
+          >
+            <badge.icon size={14} strokeWidth={3} />
+          </span>
+        ) : (
+          progress > 0 && progress < 1 && (
+            <ProgressBar value={progress} className="absolute right-2 bottom-2 left-2 h-1.5 bg-ink/60" />
+          )
         )}
       </div>
       <p className="mt-2 truncate text-sm font-semibold">{item.title}</p>

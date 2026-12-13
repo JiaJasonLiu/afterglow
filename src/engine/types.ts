@@ -124,6 +124,15 @@ export function progressOf(item: MediaItem): number {
   return total === 0 ? 0 : watchedCount(item) / total;
 }
 
+/** Completed follows what's watched: every non-special episode (or the movie) watched, and nothing else */
+export function completionStatus(item: MediaItem): WatchStatus {
+  const done = watchedCount(item);
+  const total = totalCount(item);
+  if (total > 0 && done >= total) return 'completed';
+  if (item.status === 'completed') return done > 0 ? 'watching' : 'plan';
+  return item.status;
+}
+
 /** `today` is the local date as YYYY-MM-DD; an episode with no date hasn't aired (TMDB leaves future ones blank) */
 export function hasAired(ep: EpisodeInfo, today: string): boolean {
   return !!ep.airDate && ep.airDate <= today;

@@ -359,19 +359,26 @@ function StatusSheet({
       <p className="text-center text-xs font-semibold tracking-[0.2em] text-dim uppercase">Status</p>
       <p className="mt-1 text-center text-lg font-semibold">{title}</p>
       <div className="mt-4 flex flex-col gap-2">
-        {STATUS_ORDER.map((s) => (
-          <button
-            key={s}
-            onClick={() => onPick(s)}
-            aria-pressed={s === current}
-            className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left font-semibold ${
-              s === current ? 'glow-gradient border-transparent text-ink' : 'border-line text-dim'
-            }`}
-          >
-            {STATUS_LABEL[s]}
-            {s === current && <Check size={16} />}
-          </button>
-        ))}
+        {STATUS_ORDER.map((s) => {
+          const automatic = s === 'completed';
+          return (
+            <button
+              key={s}
+              onClick={() => onPick(s)}
+              disabled={automatic}
+              aria-pressed={s === current}
+              className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left font-semibold ${
+                s === current ? 'glow-gradient border-transparent text-ink' : 'border-line text-dim'
+              } ${automatic && s !== current ? 'opacity-50' : ''}`}
+            >
+              <span>
+                {STATUS_LABEL[s]}
+                {automatic && <span className="block text-xs font-normal">Set when you’ve watched every episode</span>}
+              </span>
+              {s === current && <Check size={16} />}
+            </button>
+          );
+        })}
       </div>
     </Sheet>
   );

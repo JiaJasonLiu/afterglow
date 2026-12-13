@@ -6,6 +6,7 @@ import { fetchAiring, fetchFullItem, fetchPosterBlob, type SearchResult } from '
 import {
   epKey,
   nextEpisode,
+  completionStatus,
   totalCount,
   watchedCount,
   type AppState,
@@ -140,7 +141,7 @@ export function removeItem(id: string) {
 
 export function setStatus(id: string, status: WatchStatus) {
   const item = state.items[id];
-  if (!item) return;
+  if (!item || status === 'completed') return;
   putItem({ ...item, status });
 }
 
@@ -165,11 +166,10 @@ export function setNote(id: string, note: string) {
 // ─── Episode check-ins ───────────────────────────────────────────────────────
 
 function withAutoStatus(item: MediaItem): MediaItem {
-  const done = watchedCount(item);
-  const total = totalCount(item);
-  if (total > 0 && done >= total) return { ...item, status: 'completed' };
-  if (done > 0 && (item.status === 'plan' || item.status === 'onhold')) return { ...item, status: 'watching' };
-  return item;
+  const status = completionStatus(item);
+  if (status === 'completed') return { ...item, status };
+  if (watchedCount(item) > 0 && (status === 'plan' || status === 'onhold')) return { ...item, status: 'watching' };
+  return { ...item, status };
 }
 
 export function toggleEpisode(id: string, season: number, episode: number): boolean {
@@ -287,8 +287,8 @@ export function mergeRefresh(
     watched: fresh.seasons ? rekeyWatched(existing, fresh.seasons) : existing.watched,
   };
   const newEpisodes = Math.max(0, totalCount(item) - before);
-  // a completed show with fresh unwatched episodes goes back to Watching
-  if (newEpisodes > 0 && item.status === 'completed') item = { ...item, status: 'watching' };
+  // fresh unwatched episodes take a completed show back to Watching
+  item = { ...item, status: completionStatus(item) };
   return { item, newEpisodes };
 }
 
