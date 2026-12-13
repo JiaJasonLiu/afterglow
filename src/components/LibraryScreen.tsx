@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Clapperboard, Plus } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Clapperboard, SlidersHorizontal, X } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
 import {
   emotionById,
@@ -35,6 +35,114 @@ function matchesKind(item: MediaItem, kind: KindFilter): boolean {
   if (kind === 'anime') return item.isAnime;
   if (kind === 'tv') return item.type === 'tv' && !item.isAnime;
   return item.type === 'movie';
+}
+
+const DEFAULT_KIND: KindFilter = 'all';
+const DEFAULT_STATUS: StatusFilter = 'watching';
+
+const matchesStatus = (item: MediaItem, status: StatusFilter) => status === 'all' || item.status === status;
+
+function FilterOption({
+  label, count, selected, onSelect,
+}: { label: string; count: number; selected: boolean; onSelect: () => void }) {
+  return (
+    <button
+      onClick={onSelect}
+      aria-pressed={selected}
+      className={`flex items-center justify-between rounded-2xl border px-4 py-3 text-left text-sm font-semibold transition-colors active:scale-[0.98] ${
+        selected ? 'border-ember bg-ember/10 text-ember' : 'border-line bg-panel-2 text-cream'
+      } ${count === 0 && !selected ? 'opacity-50' : ''}`}
+    >
+      <span>{label}</span>
+      <span className={`font-mono text-xs ${selected ? 'text-ember' : 'text-dim'}`}>{count}</span>
+    </button>
+  );
+}
+
+function FilterSheet({
+  items, kind, status, onKind, onStatus, onClose,
+}: {
+  items: MediaItem[];
+  kind: KindFilter;
+  status: StatusFilter;
+  onKind: (k: KindFilter) => void;
+  onStatus: (s: StatusFilter) => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  // Each section's counts respect the other section's choice, so a number always matches what you'd see.
+  const statusCount = (s: StatusFilter) => items.filter((it) => matchesKind(it, kind) && matchesStatus(it, s)).length;
+  const kindCount = (k: KindFilter) => items.filter((it) => matchesStatus(it, status) && matchesKind(it, k)).length;
+  const resultCount = items.filter((it) => matchesKind(it, kind) && matchesStatus(it, status)).length;
+  const isDefault = kind === DEFAULT_KIND && status === DEFAULT_STATUS;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/70 backdrop-blur-sm" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-label="Filter library"
+        className="animate-pop-in mx-3 mb-6 w-full max-w-md rounded-3xl border border-line bg-panel p-5 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <p className="text-lg font-semibold">Filter</p>
+          <button
+            onClick={() => { onKind(DEFAULT_KIND); onStatus(DEFAULT_STATUS); }}
+            disabled={isDefault}
+            className="text-sm font-medium text-ember disabled:text-dim disabled:opacity-50"
+          >
+            Reset
+          </button>
+        </div>
+
+        <p className="mt-4 text-xs font-semibold tracking-[0.2em] text-dim uppercase">Status</p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {STATUSES.map((s) => (
+            <FilterOption
+              key={s.id}
+              label={s.label}
+              count={statusCount(s.id)}
+              selected={status === s.id}
+              onSelect={() => onStatus(s.id)}
+            />
+          ))}
+        </div>
+
+        <p className="mt-5 text-xs font-semibold tracking-[0.2em] text-dim uppercase">Type</p>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {KINDS.map((k) => (
+            <FilterOption
+              key={k.id}
+              label={k.label}
+              count={kindCount(k.id)}
+              selected={kind === k.id}
+              onSelect={() => onKind(k.id)}
+            />
+          ))}
+        </div>
+
+        <button onClick={onClose} className="glow-gradient mt-6 w-full rounded-full py-3 font-semibold text-ink">
+          Show {resultCount} {resultCount === 1 ? 'title' : 'titles'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function ActiveChip({ label, onClear }: { label: string; onClear: () => void }) {
+  return (
+    <span className="flex shrink-0 items-center gap-1 rounded-full border border-ember/60 bg-ember/10 py-1 pr-1.5 pl-3 text-xs font-semibold text-ember">
+      {label}
+      <button onClick={onClear} aria-label={`Clear ${label} filter`} className="rounded-full p-0.5 active:scale-90">
+        <X size={14} strokeWidth={2.5} />
+      </button>
+    </span>
+  );
 }
 
 function LibraryCard({
@@ -84,15 +192,17 @@ export function LibraryScreen({
   onOpenItem, onGoSearch,
 }: { onOpenItem: (id: string) => void; onGoSearch: () => void }) {
   const { items, posterUrls } = useStore();
-  const [kind, setKind] = useState<KindFilter>('all');
-  const [status, setStatus] = useState<StatusFilter>('all');
+  const [kind, setKind] = useState<KindFilter>(DEFAULT_KIND);
+  const [status, setStatus] = useState<StatusFilter>(DEFAULT_STATUS);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtered = kind !== DEFAULT_KIND || status !== DEFAULT_STATUS;
+  const allItems = useMemo(() => Object.values(items), [items]);
 
   const list = useMemo(() => {
-    return Object.values(items)
-      .filter((it) => matchesKind(it, kind))
-      .filter((it) => status === 'all' || it.status === status)
+    return allItems
+      .filter((it) => matchesKind(it, kind) && matchesStatus(it, status))
       .sort((a, b) => b.addedAt - a.addedAt);
-  }, [items, kind, status]);
+  }, [allItems, kind, status]);
 
   const empty = Object.keys(items).length === 0;
 
@@ -103,41 +213,40 @@ export function LibraryScreen({
           <p className="font-mono text-[11px] tracking-[0.25em] text-dim uppercase">Your library</p>
           <h1 className="glow-text text-3xl font-bold tracking-tight">Afterglow</h1>
         </div>
-        <button
-          onClick={onGoSearch}
-          className="glow-gradient flex h-10 w-10 items-center justify-center rounded-full text-ink transition-transform active:scale-90"
-          aria-label="Add a title"
-        >
-          <Plus size={22} strokeWidth={2.5} />
-        </button>
+        {!empty && (
+          <button
+            onClick={() => setFiltersOpen(true)}
+            className="relative flex h-10 w-10 items-center justify-center rounded-full bg-panel text-dim transition-transform active:scale-90"
+            aria-label="Filters"
+            aria-haspopup="dialog"
+          >
+            <SlidersHorizontal size={20} strokeWidth={2.25} />
+            {filtered && <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-ember" />}
+          </button>
+        )}
       </header>
 
-      <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-        {KINDS.map((k) => (
-          <button
-            key={k.id}
-            onClick={() => setKind(k.id)}
-            className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-semibold transition-colors ${
-              kind === k.id ? 'glow-gradient text-ink' : 'bg-panel text-dim'
-            }`}
-          >
-            {k.label}
-          </button>
-        ))}
-      </div>
-      <div className="mt-2 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
-        {STATUSES.map((s) => (
-          <button
-            key={s.id}
-            onClick={() => setStatus(s.id)}
-            className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-              status === s.id ? 'border-ember text-ember' : 'border-line text-dim'
-            }`}
-          >
-            {s.label}
-          </button>
-        ))}
-      </div>
+      {!empty && (status !== 'all' || kind !== 'all') && (
+        <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+          {status !== 'all' && (
+            <ActiveChip label={STATUSES.find((s) => s.id === status)!.label} onClear={() => setStatus('all')} />
+          )}
+          {kind !== 'all' && (
+            <ActiveChip label={KINDS.find((k) => k.id === kind)!.label} onClear={() => setKind('all')} />
+          )}
+        </div>
+      )}
+
+      {filtersOpen && (
+        <FilterSheet
+          items={allItems}
+          kind={kind}
+          status={status}
+          onKind={setKind}
+          onStatus={setStatus}
+          onClose={() => setFiltersOpen(false)}
+        />
+      )}
 
       {empty ? (
         <div className="mt-20 flex flex-col items-center text-center">
