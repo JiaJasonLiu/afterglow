@@ -11,6 +11,7 @@ import {
   watchedCount,
   type AppState,
   type CheckIn,
+  type DismissedTitle,
   type EmotionId,
   type MediaItem,
   type SeasonInfo,
@@ -19,7 +20,9 @@ import {
 
 type Listener = () => void;
 
-let state: AppState = { ready: false, items: {}, posterUrls: {}, syncNotice: '' };
+let state: AppState = { ready: false, items: {}, posterUrls: {}, dismissed: [], adding: [], syncNotice: '' };
+
+const DISMISSED_KEY = 'dismissed';
 const listeners = new Set<Listener>();
 
 export function getState(): AppState {
@@ -57,7 +60,7 @@ function cachePoster(id: string, posterPath: string) {
 }
 
 /** Replace the whole library with the synced copy. Not a local edit, so it doesn't trigger a push. */
-export async function replaceLibrary(items: MediaItem[]): Promise<void> {
+export async function replaceLibrary(items: MediaItem[], dismissed: DismissedTitle[] = []): Promise<void> {
   const map: Record<string, MediaItem> = {};
   for (const it of items) map[it.id] = it;
 
@@ -68,7 +71,8 @@ export async function replaceLibrary(items: MediaItem[]): Promise<void> {
     delete posterUrls[id];
     void idb.del(STORE_POSTERS, id);
   }
-  setState({ items: map, posterUrls });
+  setState({ items: map, posterUrls, dismissed });
+  void idb.set(STORE_META, DISMISSED_KEY, dismissed);
 
   await idb.clear(STORE_LIBRARY);
   await Promise.all(items.map((it) => idb.set(STORE_LIBRARY, it.id, it)));
@@ -97,7 +101,8 @@ export async function init(): Promise<void> {
     }),
   );
 
-  setState({ ready: true, items: map, posterUrls });
+  const dismissed = (await idb.get<DismissedTitle[]>(STORE_META, DISMISSED_KEY)) ?? [];
+  setState({ ready: true, items: map, posterUrls, dismissed });
 }
 
 // ─── Library actions ─────────────────────────────────────────────────────────
@@ -106,9 +111,18 @@ export function hasItem(type: string, tmdbId: number): boolean {
   return Boolean(state.items[`${type}-${tmdbId}`]);
 }
 
-/** Add from a search result: fetch full details + cache poster. */
-export async function addFromSearch(result: SearchResult): Promise<MediaItem> {
-  return addItem(await fetchFullItem(result.type, result.tmdbId));
+/** Add from a search result: shown as added at once, then full details are fetched. Rejects if TMDB fails. */
+export async function addFromSearch(result: SearchResult): Promise<void> {
+  const id = `${result.type}-${result.tmdbId}`;
+  if (state.items[id] || state.adding.includes(id)) return;
+  setState({ adding: [...state.adding, id] });
+  try {
+    const full = await fetchFullItem(result.type, result.tmdbId);
+    // added another way while this was in flight (the preview, say)
+    if (!state.items[id]) addItem(full);
+  } finally {
+    setState({ adding: state.adding.filter((a) => a !== id) });
+  }
 }
 
 export function addItem(full: Awaited<ReturnType<typeof fetchFullItem>>): MediaItem {
@@ -161,6 +175,24 @@ export function setNote(id: string, note: string) {
   const item = state.items[id];
   if (!item) return;
   putItem({ ...item, note });
+}
+
+// ─── Not interested: hidden from Explore ────────────────────────────────────
+
+function putDismissed(dismissed: DismissedTitle[]) {
+  setState({ dismissed });
+  void idb.set(STORE_META, DISMISSED_KEY, dismissed);
+  localChangeListener?.();
+}
+
+export function dismiss(id: string, title: string) {
+  if (state.dismissed.some((d) => d.id === id)) return;
+  putDismissed([...state.dismissed, { id, title, at: Date.now() }]);
+}
+
+export function undismiss(id: string) {
+  if (!state.dismissed.some((d) => d.id === id)) return;
+  putDismissed(state.dismissed.filter((d) => d.id !== id));
 }
 
 // ─── Episode check-ins ───────────────────────────────────────────────────────
@@ -283,6 +315,7 @@ export function mergeRefresh(
     isAnime: fresh.isAnime,
     seasons: fresh.seasons ?? existing.seasons,
     runtime: fresh.runtime ?? existing.runtime,
+    releaseDate: fresh.releaseDate ?? existing.releaseDate,
     airing: fresh.airing ?? existing.airing,
     watched: fresh.seasons ? rekeyWatched(existing, fresh.seasons) : existing.watched,
   };
@@ -305,6 +338,17 @@ export async function refreshItem(id: string): Promise<number> {
     cachePoster(id, item.posterPath);
   }
   return newEpisodes;
+}
+
+/** Fetch the release date of a movie saved before release dates were kept, once a session */
+const releaseDateChecked = new Set<string>();
+export async function fillReleaseDate(id: string): Promise<void> {
+  const existing = state.items[id];
+  if (!existing || existing.type !== 'movie' || existing.releaseDate || releaseDateChecked.has(id)) return;
+  releaseDateChecked.add(id);
+  const { releaseDate } = await fetchFullItem('movie', existing.tmdbId);
+  const current = state.items[id];
+  if (releaseDate && current) putItem({ ...current, releaseDate });
 }
 
 // ─── Airing check for the schedule ──────────────────────────────────────────
@@ -336,14 +380,20 @@ export function refreshAiring(id: string): Promise<void> {
 
 export function exportJson(): string {
   return JSON.stringify(
-    { app: 'afterglow', version: 1, exportedAt: new Date().toISOString(), items: Object.values(state.items) },
+    {
+      app: 'afterglow',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      items: Object.values(state.items),
+      dismissed: state.dismissed,
+    },
     null,
     2,
   );
 }
 
 export async function importJson(json: string): Promise<number> {
-  const data = JSON.parse(json) as { app?: string; items?: MediaItem[] };
+  const data = JSON.parse(json) as { app?: string; items?: MediaItem[]; dismissed?: DismissedTitle[] };
   if (data.app !== 'afterglow' || !Array.isArray(data.items)) {
     throw new Error('Not an Afterglow export file.');
   }
@@ -351,12 +401,15 @@ export async function importJson(json: string): Promise<number> {
     putItem(item);
     if (item.posterPath && !state.posterUrls[item.id]) cachePoster(item.id, item.posterPath);
   }
+  const known = new Set(state.dismissed.map((d) => d.id));
+  const added = (data.dismissed ?? []).filter((d) => !known.has(d.id));
+  if (added.length) putDismissed([...state.dismissed, ...added]);
   return data.items.length;
 }
 
 export async function clearAll(): Promise<void> {
   for (const url of Object.values(state.posterUrls)) URL.revokeObjectURL(url);
-  await Promise.all([idb.clear(STORE_LIBRARY), idb.clear(STORE_POSTERS)]);
-  setState({ items: {}, posterUrls: {} });
+  await Promise.all([idb.clear(STORE_LIBRARY), idb.clear(STORE_POSTERS), idb.del(STORE_META, DISMISSED_KEY)]);
+  setState({ items: {}, posterUrls: {}, dismissed: [] });
   localChangeListener?.();
 }

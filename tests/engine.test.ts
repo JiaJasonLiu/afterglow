@@ -1,7 +1,7 @@
 // Headless engine tests — pure logic, no DOM, no IndexedDB.
 import assert from 'node:assert/strict';
 import {
-  airedEpisodes, completionStatus, earlierUnwatched, epKey, hasAired, nextEpisode, progressOf, shortSeasonName, totalCount, watchedCount, minutesWatched,
+  airedEpisodes, completionStatus, earlierUnwatched, epKey, hasAired, hasPremiered, isOut, isReleased, nextEpisode, progressOf, shortSeasonName, totalCount, watchedCount, minutesWatched,
   type MediaItem,
 } from '../src/engine/types.ts';
 import { computeStats } from '../src/engine/stats.ts';
@@ -25,6 +25,32 @@ assert.equal(hasAired({ n: 1, name: 'a', airDate: '2026-12-12' }, '2026-12-13'),
 assert.equal(hasAired({ n: 1, name: 'a', airDate: '2026-12-13' }, '2026-12-13'), true);
 assert.equal(hasAired({ n: 1, name: 'a', airDate: '2026-12-14' }, '2026-12-13'), false);
 assert.equal(hasAired({ n: 1, name: 'a' }, '2026-12-13'), false);
+
+// a movie is released on its release date; one saved before release dates were kept falls back to its year
+const film = (over: Partial<MediaItem> = {}): MediaItem => ({
+  id: 'movie-1', tmdbId: 1, type: 'movie', isAnime: false, title: 'Film',
+  overview: '', genres: [], status: 'plan', rating: 0, note: '', addedAt: 0, ...over,
+});
+assert.equal(isReleased(film({ releaseDate: '2026-12-13', year: '2026' }), '2026-12-13'), true);
+assert.equal(isReleased(film({ releaseDate: '2026-12-14', year: '2026' }), '2026-12-13'), false);
+assert.equal(isReleased(film({ year: '2025' }), '2026-12-13'), true);
+assert.equal(isReleased(film({ year: '2026' }), '2026-12-13'), false); // could still be coming out this year
+assert.equal(isReleased(film({ year: '2027' }), '2026-12-13'), false);
+assert.equal(isReleased(film(), '2026-12-13'), false);
+
+// a show has premiered once a non-special episode has aired; an aired special alone doesn't count
+const upcomingShow = (airDate?: string, specialAirDate?: string) => show({ seasons: [
+  { n: 0, name: 'Specials', episodes: [{ n: 1, name: 'Promo', airDate: specialAirDate }] },
+  { n: 1, name: 'Season 1', episodes: [{ n: 1, name: 'Ep1', airDate }, { n: 2, name: 'Ep2' }] },
+] });
+assert.equal(hasPremiered(upcomingShow('2026-12-13'), '2026-12-13'), true);
+assert.equal(hasPremiered(upcomingShow('2027-01-10'), '2026-12-13'), false);
+assert.equal(hasPremiered(upcomingShow(undefined, '2026-11-01'), '2026-12-13'), false);
+assert.equal(hasPremiered(show({ seasons: [] }), '2026-12-13'), false);
+assert.equal(isOut(film({ releaseDate: '2026-12-18' }), '2026-12-13'), false);
+assert.equal(isOut(film({ releaseDate: '2026-12-01' }), '2026-12-13'), true);
+assert.equal(isOut(upcomingShow('2027-01-10'), '2026-12-13'), false);
+assert.equal(isOut(upcomingShow('2026-12-01'), '2026-12-13'), true);
 
 // marking a whole season only covers what has aired
 assert.deepEqual(
@@ -424,4 +450,101 @@ import { fetchEpisodeDetails, fetchFullItem, fetchSeasonDetails } from '../src/e
   assert.deepEqual(requests, ['/tv/7/season/3']);
 
   console.log('✓ show fetching tests passed');
+}
+
+// ─── Explore: taste profile, ranking and rows ───────────────────────────────
+{
+  const { buildTaste, discoverRows, liking, loadExplore, rankRecommendations, unseen } = await import('../src/engine/explore.ts');
+  const title = (id: number, over: Partial<MediaItem> = {}): MediaItem => ({
+    id: `tv-${id}`, tmdbId: id, type: 'tv', isAnime: false, title: `Show ${id}`, overview: '',
+    genres: [], status: 'plan', rating: 0, note: '', addedAt: id, ...over,
+  });
+  const result = (tmdbId: number, type: 'tv' | 'movie' = 'tv') => ({ tmdbId, type, title: `R${tmdbId}`, overview: '', isAnime: false });
+
+  // dropped counts against, a rating beats a feeling, a feeling beats status alone
+  assert.equal(liking(title(1, { status: 'dropped', rating: 5 })), -1);
+  assert.equal(liking(title(1, { rating: 4, emotion: 'meh' })), 0.6);
+  assert.equal(liking(title(1, { emotion: 'loved' })), 0.6);
+  assert.equal(liking(title(1, { emotion: 'angry' })), -0.4);
+  assert.ok(liking(title(1, { status: 'completed' })) > liking(title(1, { status: 'plan' })));
+
+  const library = [
+    title(1, { rating: 5, genres: ['Mystery', 'Drama'] }),
+    title(2, { rating: 4, genres: ['Sci-Fi & Fantasy'] }),
+    title(3, { rating: 3, genres: ['Comedy'] }),
+    title(4, { status: 'dropped', genres: ['Comedy', 'Reality'] }),
+    title(5, { emotion: 'loved', isAnime: true, genres: ['Animation', 'Action & Adventure'] }),
+    { ...title(6, { rating: 5, genres: ['Thriller'] }), id: 'movie-6', type: 'movie' as const },
+  ];
+
+  // seeds: this kind only, 4 stars or a good feeling, best first and newest first on a tie
+  const shows = buildTaste(library, 'shows');
+  assert.deepEqual(shows.seeds.map((s) => s.tmdbId), [1, 5, 2]);
+  assert.deepEqual(buildTaste(library, 'movies').seeds.map((s) => s.tmdbId), [6]);
+
+  // genres: names TMDB's TV list doesn't have are skipped, Animation is left to the anime row,
+  // a dropped title pulls its genre below zero, and Science Fiction / Fantasy share one TV id
+  const names = shows.genres.map((g) => g.name);
+  assert.equal(names[0], 'Mystery');
+  assert.ok(!names.includes('Thriller') && !names.includes('Animation') && !names.includes('Comedy'));
+  assert.equal(shows.genres.filter((g) => g.id === 10765).length, 1);
+  assert.ok(buildTaste(library, 'movies').genres.some((g) => g.name === 'Thriller' && g.id === 53));
+
+  // a title several seeds recommend outranks one only a single seed does
+  const ranked = rankRecommendations([
+    { weight: 1, results: [result(10), result(11), result(12)] },
+    { weight: 0.6, results: [result(12), result(13)] },
+  ]);
+  assert.equal(ranked[0].tmdbId, 12);
+  assert.equal(ranked.length, 4);
+
+  // rows: anime only once anime adds up; Coming soon starts tomorrow; shows filter out talk and reality
+  assert.ok(!discoverRows(shows, 'shows', '2026-12-13').some((r) => r.id === 'anime'));
+  const animeFan = buildTaste([...library, title(7, { rating: 5, isAnime: true })], 'shows');
+  const rows = discoverRows(animeFan, 'shows', '2026-12-31');
+  assert.deepEqual(rows.map((r) => r.id), ['anime', 'genre-9648', 'genre-18', 'soon', 'top']);
+  const soon = rows.find((r) => r.id === 'soon')!.params;
+  assert.equal(soon['first_air_date.gte'], '2027-01-01');
+  assert.equal(soon['first_air_date.lte'], '2027-04-30');
+  assert.equal(soon.with_genres.split('|').length, 3);
+  assert.match(soon.without_genres, /10767/);
+  const movieRows = discoverRows(buildTaste(library, 'movies'), 'movies', '2026-12-13');
+  assert.ok('primary_release_date.gte' in movieRows.find((r) => r.id === 'soon')!.params);
+  assert.ok(movieRows.every((r) => !('without_genres' in r.params)));
+
+  // an empty library still gets Coming soon and Highly rated, unfiltered by genre
+  const fresh = discoverRows(buildTaste([], 'shows'), 'shows', '2026-12-13');
+  assert.deepEqual(fresh.map((r) => r.id), ['soon', 'top']);
+  assert.ok(fresh.every((r) => !('with_genres' in r.params)));
+
+  // the library, dismissed titles and repeats are hidden
+  assert.deepEqual(
+    unseen([result(1), result(2), result(3), result(3), result(4, 'movie')], (id) => id === 'tv-1', [{ id: 'tv-2', title: 'x', at: 1 }])
+      .map((r) => `${r.type}-${r.tmdbId}`),
+    ['tv-3', 'movie-4'],
+  );
+
+  // loading: one failing row shows its error, the rest still load
+  const asked: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const path = new URL(String(input), 'http://x').searchParams.get('path')!;
+    asked.push(path);
+    if (path === '/tv/2/recommendations') return new Response('{}', { status: 500 });
+    if (path === '/discover/tv' && String(input).includes('vote_average.desc')) return new Response('{}', { status: 500 });
+    const id = path.startsWith('/tv/') ? Number(path.split('/')[2]) * 100 : 1;
+    return Response.json({ results: [{ id, name: `T${id}`, vote_average: 8.4 }] });
+  }) as typeof fetch;
+  const sections = await loadExplore(shows, 'shows', '2026-12-13');
+  assert.deepEqual(sections.map((s) => s.id), ['for-you', 'genre-9648', 'genre-18', 'soon', 'top']);
+  assert.deepEqual(sections[0].results.map((r) => r.tmdbId), [100, 500]);
+  assert.equal(sections[0].results[0].voteAverage, 8.4);
+  assert.ok(sections.find((s) => s.id === 'top')!.error);
+  assert.equal(asked.filter((p) => p.endsWith('/recommendations')).length, 3);
+
+  // no seeds: no For you row, and no recommendation requests
+  asked.length = 0;
+  assert.ok(!(await loadExplore(buildTaste([], 'shows'), 'shows', '2026-12-13')).some((s) => s.id === 'for-you'));
+  assert.ok(!asked.some((p) => p.endsWith('/recommendations')));
+
+  console.log('✓ explore tests passed');
 }

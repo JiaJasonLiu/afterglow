@@ -1,18 +1,18 @@
-import { useState } from 'react';
-import { CalendarClock, LibraryBig, Search, Settings, X } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { CalendarClock, Compass, LibraryBig, Settings, X } from 'lucide-react';
 import { useStore } from './hooks/useStore.ts';
 import { setSyncNotice } from './engine/store.ts';
 import { LibraryScreen } from './components/LibraryScreen.tsx';
-import { SearchScreen } from './components/SearchScreen.tsx';
+import { ExploreScreen } from './components/ExploreScreen.tsx';
 import { DetailScreen } from './components/DetailScreen.tsx';
 import { ScheduleScreen } from './components/ScheduleScreen.tsx';
 import { SettingsScreen } from './components/SettingsScreen.tsx';
 
-type Tab = 'library' | 'search' | 'schedule' | 'settings';
+type Tab = 'library' | 'explore' | 'schedule' | 'settings';
 
 const TABS: { id: Tab; label: string; icon: typeof LibraryBig }[] = [
   { id: 'library', label: 'Library', icon: LibraryBig },
-  { id: 'search', label: 'Search', icon: Search },
+  { id: 'explore', label: 'Explore', icon: Compass },
   { id: 'schedule', label: 'Schedule', icon: CalendarClock },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -21,6 +21,14 @@ export default function App() {
   const { ready, syncNotice } = useStore();
   const [tab, setTab] = useState<Tab>('library');
   const [openId, setOpenId] = useState<string | null>(null);
+  // bumped by tapping Explore while already on it, which focuses its search
+  const [exploreFocus, setExploreFocus] = useState(0);
+  const listScrollY = useRef(0);
+
+  // the page scrolls as a whole, so a show would otherwise open at the list's scroll position
+  useLayoutEffect(() => {
+    window.scrollTo(0, openId ? 0 : listScrollY.current);
+  }, [openId]);
 
   if (!ready) {
     return (
@@ -30,7 +38,10 @@ export default function App() {
     );
   }
 
-  const openItem = (id: string) => setOpenId(id);
+  const openItem = (id: string) => {
+    listScrollY.current = window.scrollY;
+    setOpenId(id);
+  };
 
   return (
     <div className="mx-auto min-h-dvh max-w-md pt-[env(safe-area-inset-top)]">
@@ -48,8 +59,8 @@ export default function App() {
         <DetailScreen id={openId} onBack={() => setOpenId(null)} />
       ) : (
         <>
-          {tab === 'library' && <LibraryScreen onOpenItem={openItem} onGoSearch={() => setTab('search')} />}
-          {tab === 'search' && <SearchScreen onOpenItem={openItem} />}
+          {tab === 'library' && <LibraryScreen onOpenItem={openItem} onGoSearch={() => setTab('explore')} />}
+          {tab === 'explore' && <ExploreScreen onOpenItem={openItem} focusSignal={exploreFocus} />}
           {tab === 'schedule' && <ScheduleScreen onOpenItem={openItem} />}
           {tab === 'settings' && <SettingsScreen />}
         </>
@@ -63,7 +74,10 @@ export default function App() {
               return (
                 <button
                   key={id}
-                  onClick={() => setTab(id)}
+                  onClick={() => {
+                    if (id === 'explore' && tab === 'explore') setExploreFocus((n) => n + 1);
+                    setTab(id);
+                  }}
                   className="flex w-20 flex-col items-center gap-1 transition-transform active:scale-90"
                 >
                   <Icon size={26} className={active ? 'text-ember' : 'text-dim'} strokeWidth={active ? 2.4 : 2} />

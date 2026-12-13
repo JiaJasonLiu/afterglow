@@ -5,6 +5,7 @@ import {
   checkInNext,
   markSeason,
   markWatched,
+  fillReleaseDate,
   refreshItem,
   removeItem,
   setEmotion,
@@ -20,7 +21,11 @@ import {
   earlierUnwatched,
   emotionById,
   epKey,
+  countableEpisodes,
   hasAired,
+  hasPremiered,
+  isOut,
+  isReleased,
   nextEpisode,
   progressOf,
   shortSeasonName,
@@ -352,8 +357,8 @@ function CatchUpSheet({
 }
 
 function StatusSheet({
-  title, current, onPick, onClose,
-}: { title: string; current: WatchStatus; onPick: (s: WatchStatus) => void; onClose: () => void }) {
+  title, current, out, onPick, onClose,
+}: { title: string; current: WatchStatus; out: boolean; onPick: (s: WatchStatus) => void; onClose: () => void }) {
   return (
     <Sheet label={`Status for ${title}`} onClose={onClose} className="rounded-3xl border border-line bg-panel p-5 shadow-2xl">
       <p className="text-center text-xs font-semibold tracking-[0.2em] text-dim uppercase">Status</p>
@@ -361,19 +366,21 @@ function StatusSheet({
       <div className="mt-4 flex flex-col gap-2">
         {STATUS_ORDER.map((s) => {
           const automatic = s === 'completed';
+          const tooSoon = s === 'watching' && !out;
           return (
             <button
               key={s}
               onClick={() => onPick(s)}
-              disabled={automatic}
+              disabled={automatic || tooSoon}
               aria-pressed={s === current}
               className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left font-semibold ${
                 s === current ? 'glow-gradient border-transparent text-ink' : 'border-line text-dim'
-              } ${automatic && s !== current ? 'opacity-50' : ''}`}
+              } ${(automatic || tooSoon) && s !== current ? 'opacity-50' : ''}`}
             >
               <span>
                 {STATUS_LABEL[s]}
                 {automatic && <span className="block text-xs font-normal">Set when you’ve watched every episode</span>}
+                {tooSoon && <span className="block text-xs font-normal">Available once it’s released</span>}
               </span>
               {s === current && <Check size={16} />}
             </button>
@@ -384,10 +391,22 @@ function StatusSheet({
   );
 }
 
+function NotReleased({ when }: { when: string }) {
+  return (
+    <>
+      <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Not released yet</p>
+      <p className="mt-2 font-semibold">{when}</p>
+    </>
+  );
+}
+
 export function ProgressCard({ item }: { item: MediaItem }) {
   const [pending, setPending] = useState<{ season: number; episode: number; name: string } | null>(null);
   const next = useMemo(() => nextEpisode(item), [item]);
   const progress = progressOf(item);
+  const today = localToday();
+  const premiered = hasPremiered(item, today);
+  const nextAired = !!next && hasAired(next.ep, today);
 
   const checkIn = () => {
     const result = checkInNext(item.id);
@@ -397,27 +416,36 @@ export function ProgressCard({ item }: { item: MediaItem }) {
   return (
     <>
       <div className="rounded-3xl border border-line bg-panel p-4">
-        <div className="flex items-center justify-between">
-          <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Progress</p>
-          <p className="font-mono text-[11px] text-dim">
-            {watchedCount(item)}/{totalCount(item)} eps
-          </p>
-        </div>
-        <ProgressBar value={progress} className="mt-2 h-1.5" />
-        {next ? (
+        {!premiered ? (
+          <NotReleased when={`Premieres ${airLabel(countableEpisodes(item)[0]?.ep.airDate, today)}`} />
+        ) : (
+          <>
+            <div className="flex items-center justify-between">
+              <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Progress</p>
+              <p className="font-mono text-[11px] text-dim">
+                {watchedCount(item)}/{totalCount(item)} eps
+              </p>
+            </div>
+            <ProgressBar value={progress} className="mt-2 h-1.5" />
+          </>
+        )}
+        {!premiered ? null : next ? (
           <button
             onClick={checkIn}
-            className="glow-gradient mt-4 flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 font-bold text-ink transition-transform active:scale-[0.98]"
+            disabled={!nextAired}
+            className={`mt-4 flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 font-bold transition-transform active:scale-[0.98] ${
+              nextAired ? 'glow-gradient text-ink' : 'border border-line text-dim'
+            }`}
           >
             <Play size={18} fill="currentColor" />
             <span>
-              Mark S{next.season}E{next.ep.n} watched
+              {nextAired ? `Mark S${next.season}E${next.ep.n} watched` : `S${next.season}E${next.ep.n} airs ${airLabel(next.ep.airDate, today)}`}
             </span>
           </button>
         ) : totalCount(item) > 0 ? (
           <p className="glow-text mt-4 text-center font-semibold">You're all caught up ✦</p>
         ) : null}
-        {next && <p className="mt-2 truncate text-center text-xs text-dim">{next.ep.name}</p>}
+        {next && premiered && <p className="mt-2 truncate text-center text-xs text-dim">{next.ep.name}</p>}
       </div>
       {pending && (
         <EmotionPopSheet
@@ -441,6 +469,10 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState('');
 
+  useEffect(() => {
+    fillReleaseDate(id).catch(() => {});
+  }, [id]);
+
   const refresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
@@ -457,6 +489,7 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
   };
 
   if (!item) return null;
+  const unreleased = item.type === 'movie' && !item.watchedAt && !isReleased(item, localToday());
 
   const glow = item.emotion ? emotionById(item.emotion).color : '#FFB454';
 
@@ -527,6 +560,7 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
           <StatusSheet
             title={item.title}
             current={item.status}
+            out={isOut(item, localToday())}
             onPick={(s) => { setStatus(id, s); setPickingStatus(false); }}
             onClose={() => setPickingStatus(false)}
           />
@@ -535,6 +569,10 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
         {/* the check-in loop */}
         {item.type === 'tv' ? (
           <ProgressCard item={item} />
+        ) : unreleased ? (
+          <div className="rounded-3xl border border-line bg-panel p-4">
+            <NotReleased when={`Releases ${airLabel(item.releaseDate, localToday())}`} />
+          </div>
         ) : (
           <button
             onClick={() => toggleMovieWatched(id)}

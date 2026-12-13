@@ -85,7 +85,16 @@ export interface MediaItem {
   airing?: AiringInfo;
   // movie only
   runtime?: number; // minutes
+  releaseDate?: string; // YYYY-MM-DD
   watchedAt?: number; // epoch ms, undefined = not watched yet
+}
+
+/** A title marked "not interested" in Explore, kept so it can be brought back */
+export interface DismissedTitle {
+  /** `${type}-${tmdbId}`, like a MediaItem id */
+  id: string;
+  title: string;
+  at: number;
 }
 
 export const epKey = (season: number, episode: number) => `s${season}e${episode}`;
@@ -95,6 +104,10 @@ export interface AppState {
   items: Record<string, MediaItem>;
   /** object URLs for cached poster blobs, keyed by item id */
   posterUrls: Record<string, string>;
+  /** titles hidden from Explore, synced like the library */
+  dismissed: DismissedTitle[];
+  /** ids being added from Explore or search, shown as added before TMDB has answered */
+  adding: string[];
   /** message from sync for the user, '' when there's nothing to say */
   syncNotice: string;
 }
@@ -136,6 +149,20 @@ export function completionStatus(item: MediaItem): WatchStatus {
 /** `today` is the local date as YYYY-MM-DD; an episode with no date hasn't aired (TMDB leaves future ones blank) */
 export function hasAired(ep: EpisodeInfo, today: string): boolean {
   return !!ep.airDate && ep.airDate <= today;
+}
+
+/** Movies saved before release dates were kept only have a year; one from this year might not be out yet */
+export function isReleased(movie: MediaItem, today: string): boolean {
+  if (movie.releaseDate) return movie.releaseDate <= today;
+  return !!movie.year && movie.year < today.slice(0, 4);
+}
+
+export function hasPremiered(show: MediaItem, today: string): boolean {
+  return countableEpisodes(show).some(({ ep }) => hasAired(ep, today));
+}
+
+export function isOut(item: MediaItem, today: string): boolean {
+  return item.type === 'movie' ? isReleased(item, today) : hasPremiered(item, today);
 }
 
 export function shortSeasonName(name: string): string {

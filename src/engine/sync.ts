@@ -6,7 +6,7 @@
 
 import { idb, STORE_META } from './db.ts';
 import { getState, onLocalChange, replaceLibrary, setSyncNotice } from './store.ts';
-import type { MediaItem } from './types.ts';
+import type { DismissedTitle, MediaItem } from './types.ts';
 
 const VERSION_KEY = 'syncVersion';
 const PUSH_DELAY_MS = 1000;
@@ -14,6 +14,7 @@ const PUSH_DELAY_MS = 1000;
 interface LibraryDoc {
   version: number;
   items: MediaItem[];
+  dismissed?: DismissedTitle[];
 }
 
 let version = 0;
@@ -50,7 +51,8 @@ async function pull(): Promise<void> {
   const remote = (await res.json()) as LibraryDoc;
   if (dirty) return push(); // edited while the pull was in flight: don't clobber it
 
-  const hasLocal = Object.keys(getState().items).length > 0;
+  const local = getState();
+  const hasLocal = Object.keys(local.items).length > 0 || local.dismissed.length > 0;
   if (remote.version === 0 && hasLocal) {
     // Empty server (first sync, or the database was reset): upload what this device has
     await setVersion(0);
@@ -62,7 +64,8 @@ async function pull(): Promise<void> {
 async function push(): Promise<void> {
   clearTimeout(pushTimer);
   dirty = false;
-  const res = await request('PUT', { baseVersion: version, items: Object.values(getState().items) });
+  const { items, dismissed } = getState();
+  const res = await request('PUT', { baseVersion: version, items: Object.values(items), dismissed });
   if (!res) {
     dirty = true; // retried on the next foreground / back-online
     return;
@@ -106,7 +109,7 @@ function notify(message: string, transient = false) {
 }
 
 async function adopt(remote: LibraryDoc): Promise<void> {
-  await replaceLibrary(remote.items);
+  await replaceLibrary(remote.items, remote.dismissed);
   await setVersion(remote.version);
 }
 

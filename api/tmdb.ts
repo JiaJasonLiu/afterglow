@@ -6,7 +6,7 @@ import { requireSession } from './_lib/session.js';
 
 const BASE = 'https://api.themoviedb.org/3';
 // Only the endpoints Afterglow calls, so this can't be used as a general TMDB relay
-const ALLOWED = /^\/(search\/multi|movie\/\d+|tv\/\d+(\/season\/\d+)?|tv\/episode_group\/[0-9a-f]{24})$/;
+const ALLOWED = /^\/(search\/multi|discover\/(tv|movie)|movie\/\d+(\/recommendations)?|tv\/\d+(\/season\/\d+|\/recommendations)?|tv\/episode_group\/[0-9a-f]{24})$/;
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -27,10 +27,15 @@ export async function GET(req: Request): Promise<Response> {
   const isV4 = apiKey.startsWith('ey');
   if (!isV4) url.searchParams.set('api_key', apiKey);
 
+  const started = performance.now();
   const res = await fetch(url, { headers: isV4 ? { Authorization: `Bearer ${apiKey}` } : undefined });
   if (res.status === 401) return json(502, { error: 'TMDB rejected the server API key. Check TMDB_API_KEY in Vercel.' });
   return new Response(res.body, {
     status: res.status,
-    headers: { 'content-type': res.headers.get('content-type') ?? 'application/json' },
+    headers: {
+      'content-type': res.headers.get('content-type') ?? 'application/json',
+      // shows in the browser's network panel how much of a request was TMDB itself
+      'server-timing': `tmdb;dur=${Math.round(performance.now() - started)}`,
+    },
   });
 }

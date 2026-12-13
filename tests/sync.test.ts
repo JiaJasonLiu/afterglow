@@ -8,11 +8,11 @@ import type { MediaItem } from '../src/engine/types.ts';
 // In-memory stand-in for Redis with the same check-and-set rule
 function memoryStore(): SyncStore & { doc: LibraryDoc } {
   const s = {
-    doc: { version: 0, items: [] } as LibraryDoc,
+    doc: { version: 0, items: [], dismissed: [] } as LibraryDoc,
     async read() { return structuredClone(s.doc); },
-    async write(base: number, items: unknown[]) {
+    async write(base: number, items: unknown[], dismissed?: unknown[]) {
       if (base !== s.doc.version) return null;
-      s.doc = { version: s.doc.version + 1, items: structuredClone(items) };
+      s.doc = { version: s.doc.version + 1, items: structuredClone(items), dismissed: structuredClone(dismissed ?? s.doc.dismissed) };
       return s.doc.version;
     },
   };
@@ -25,14 +25,14 @@ function memoryStore(): SyncStore & { doc: LibraryDoc } {
   const call = (method: string, body?: unknown) =>
     handleSync(new Request('https://t/api/sync', { method, body: body === undefined ? undefined : JSON.stringify(body) }), store);
 
-  assert.deepEqual(await (await call('GET')).json(), { version: 0, items: [] });
+  assert.deepEqual(await (await call('GET')).json(), { version: 0, items: [], dismissed: [] });
   let res = await call('PUT', { baseVersion: 0, items: [{ id: 'a' }] });
   assert.deepEqual(await res.json(), { version: 1 });
 
   // stale base version is refused and gets the current doc back
   res = await call('PUT', { baseVersion: 0, items: [] });
   assert.equal(res.status, 409);
-  assert.deepEqual(await res.json(), { version: 1, items: [{ id: 'a' }] });
+  assert.deepEqual(await res.json(), { version: 1, items: [{ id: 'a' }], dismissed: [] });
 
   // two writers racing from the same base: exactly one wins
   const results = await Promise.all([
@@ -41,7 +41,13 @@ function memoryStore(): SyncStore & { doc: LibraryDoc } {
   ]);
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409]);
 
-  for (const bad of [null, {}, { baseVersion: '1', items: [] }, { baseVersion: 1.5, items: [] }, { baseVersion: 1, items: {} }]) {
+  // dismissed is stored when sent, and kept when an older build's PUT leaves it out
+  const base = store.doc.version;
+  await call('PUT', { baseVersion: base, items: [], dismissed: [{ id: 'tv-9' }] });
+  await call('PUT', { baseVersion: base + 1, items: [{ id: 'b' }] });
+  assert.deepEqual(store.doc.dismissed, [{ id: 'tv-9' }]);
+
+  for (const bad of [null, {}, { baseVersion: '1', items: [] }, { baseVersion: 1.5, items: [] }, { baseVersion: 1, items: {} }, { baseVersion: 1, items: [], dismissed: 'x' }]) {
     assert.equal((await call('PUT', bad)).status, 400, JSON.stringify(bad));
   }
   assert.equal((await call('DELETE')).status, 405);
@@ -142,6 +148,21 @@ await syncNow();
 assert.equal(server.doc.version, 1);
 assert.equal(serverItems()[0].id, 'movie-1');
 
+// not interested syncs both ways, and a server copy from before it existed doesn't break the client
+store.dismiss('tv-77', 'Some Show');
+store.dismiss('tv-77', 'Some Show');
+await syncNow();
+assert.deepEqual(server.doc.dismissed.map((d: any) => d.id), ['tv-77']);
+server.doc = { version: server.doc.version + 1, items: server.doc.items, dismissed: [{ id: 'movie-8', title: 'M', at: 1 }] };
+await syncNow();
+assert.deepEqual(store.getState().dismissed.map((d) => d.id), ['movie-8']);
+store.undismiss('movie-8');
+await syncNow();
+assert.deepEqual(server.doc.dismissed, []);
+server.doc = { version: server.doc.version + 1, items: server.doc.items } as LibraryDoc;
+await syncNow();
+assert.deepEqual(store.getState().dismissed, []);
+
 console.log('✓ sync client tests passed');
 
 // ─── Airing checks for the schedule ─────────────────────────────────────────
@@ -171,5 +192,22 @@ console.log('✓ sync client tests passed');
   assert.equal(server.doc.version, before + 1);
   assert.equal((serverItems()[0] as MediaItem).airing?.status, 'Returning Series');
   console.log('✓ airing check tests passed');
+}
+
+// ─── Adding from Explore or search: shown as added before TMDB answers ──────
+{
+  tmdbFails = true;
+  tmdbCalls.length = 0;
+  const result = { tmdbId: 60, type: 'movie' as const, title: 'Sixty', overview: '', isAnime: false };
+  const first = store.addFromSearch(result);
+  assert.deepEqual(store.getState().adding, ['movie-60']);
+  await store.addFromSearch(result); // a second tap while the first is in flight does nothing
+  await assert.rejects(first);
+  assert.equal(tmdbCalls.length, 1);
+  // the failure clears the pending add, so the title shows again
+  assert.deepEqual(store.getState().adding, []);
+  assert.equal(store.getState().items['movie-60'], undefined);
+  tmdbFails = false;
+  console.log('✓ optimistic add tests passed');
 }
 process.exit(0); // don't wait on the pending debounce timer

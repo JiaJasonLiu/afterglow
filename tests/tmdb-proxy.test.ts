@@ -39,6 +39,7 @@ assert.equal(u.searchParams.get('api_key'), 'abc123');
 assert.equal(u.searchParams.get('query'), 'frieren');
 assert.equal(u.searchParams.get('path'), null);
 assert.deepEqual(await res.json(), { ok: true });
+assert.match(res.headers.get('server-timing') ?? '', /^tmdb;dur=\d+$/);
 
 // v4 token goes in a Bearer header, never the URL
 process.env.TMDB_API_KEY = 'eyJtoken';
@@ -48,9 +49,12 @@ assert.equal((await call('path=/tv/42&append_to_response=season%2F0%2Cseason%2F1
 assert.equal(new URL(lastUrl).searchParams.get('append_to_response'), 'season/0,season/1');
 assert.deepEqual(lastInit?.headers, { Authorization: 'Bearer eyJtoken' });
 assert.equal((await call('path=/tv/episode_group/6ac230bc8528f5c94746ac93')).status, 200);
+for (const ok of ['/discover/tv', '/discover/movie', '/tv/42/recommendations', '/movie/7/recommendations']) {
+  assert.equal((await call(`path=${encodeURIComponent(ok)}`)).status, 200, ok);
+}
 
 // only the endpoints the app uses
-for (const bad of ['/account', '/movie/1/../../account', '/tv/abc', '', '/person/1', '/tv/1/episode/2', '/tv/1/season/1/episode/7', '/tv/episode_group/../account', '/tv/episode_group/xyz']) {
+for (const bad of ['/account', '/movie/1/../../account', '/tv/abc', '', '/person/1', '/tv/1/episode/2', '/tv/1/season/1/episode/7', '/tv/episode_group/../account', '/tv/episode_group/xyz', '/discover/person', '/tv/1/similar', '/trending/tv/week']) {
   assert.equal((await call(`path=${encodeURIComponent(bad)}`)).status, 400, bad);
 }
 

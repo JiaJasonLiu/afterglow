@@ -25,6 +25,8 @@ export interface SearchResult {
   posterPath?: string;
   overview: string;
   isAnime: boolean;
+  /** TMDB's 0–10 audience score */
+  voteAverage?: number;
 }
 
 interface TmdbMultiResult {
@@ -39,6 +41,7 @@ interface TmdbMultiResult {
   genre_ids?: number[];
   original_language?: string;
   origin_country?: string[];
+  vote_average?: number;
 }
 
 const looksAnime = (r: { genre_ids?: number[]; genres?: { id: number }[]; original_language?: string; origin_country?: string[] }) => {
@@ -48,6 +51,17 @@ const looksAnime = (r: { genre_ids?: number[]; genres?: { id: number }[]; origin
   return animation && jp;
 };
 
+const toResult = (r: TmdbMultiResult, type: MediaType): SearchResult => ({
+  tmdbId: r.id,
+  type,
+  title: r.name ?? r.title ?? 'Untitled',
+  year: (r.first_air_date ?? r.release_date ?? '').slice(0, 4) || undefined,
+  posterPath: r.poster_path ?? undefined,
+  overview: r.overview ?? '',
+  isAnime: looksAnime(r),
+  voteAverage: r.vote_average || undefined,
+});
+
 export async function searchMulti(query: string): Promise<SearchResult[]> {
   const data = await getJson<{ results: TmdbMultiResult[] }>('/search/multi', {
     query,
@@ -55,15 +69,21 @@ export async function searchMulti(query: string): Promise<SearchResult[]> {
   });
   return data.results
     .filter((r) => r.media_type === 'tv' || r.media_type === 'movie')
-    .map((r) => ({
-      tmdbId: r.id,
-      type: r.media_type as MediaType,
-      title: r.name ?? r.title ?? 'Untitled',
-      year: (r.first_air_date ?? r.release_date ?? '').slice(0, 4) || undefined,
-      posterPath: r.poster_path ?? undefined,
-      overview: r.overview ?? '',
-      isAnime: looksAnime(r),
-    }));
+    .map((r) => toResult(r, r.media_type as MediaType));
+}
+
+// ─── Explore feeds ───────────────────────────────────────────────────────────
+
+/** Titles TMDB recommends to people who liked this one */
+export async function fetchRecommendations(type: MediaType, tmdbId: number): Promise<SearchResult[]> {
+  const data = await getJson<{ results: TmdbMultiResult[] }>(`/${type}/${tmdbId}/recommendations`);
+  return data.results.map((r) => toResult(r, type));
+}
+
+/** One page of TMDB's discover search; `params` are TMDB's own filters */
+export async function discover(type: MediaType, params: Record<string, string>): Promise<SearchResult[]> {
+  const data = await getJson<{ results: TmdbMultiResult[] }>(`/discover/${type}`, { include_adult: 'false', ...params });
+  return data.results.map((r) => toResult(r, type));
 }
 
 // ─── Full item fetch ─────────────────────────────────────────────────────────
@@ -279,6 +299,7 @@ export async function fetchFullItem(type: MediaType, tmdbId: number): Promise<Om
       posterPath: m.poster_path ?? undefined,
       backdropPath: m.backdrop_path ?? undefined,
       runtime: m.runtime ?? undefined,
+      releaseDate: m.release_date || undefined,
     };
   }
   const s = await getJson<TmdbShow>(`/tv/${tmdbId}`, { append_to_response: 'episode_groups' });

@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
-import { Download, LogOut, Trash2, Upload } from 'lucide-react';
+import { Download, EyeOff, LogOut, Trash2, Upload } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
-import { clearAll, exportJson, importJson } from '../engine/store.ts';
+import { clearAll, exportJson, importJson, undismiss } from '../engine/store.ts';
 import { StatsPanel } from './StatsPanel.tsx';
 
 export function SettingsScreen() {
-  const { items } = useStore();
+  const { items, dismissed } = useStore();
+  const [showHidden, setShowHidden] = useState(false);
   const [message, setMessage] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -77,6 +78,35 @@ export function SettingsScreen() {
           />
         </div>
         {message && <p className="mt-2 text-sm text-ember">{message}</p>}
+      </div>
+
+      <div className="mt-3 rounded-2xl border border-line bg-panel p-4">
+        <p className="font-semibold">Not interested</p>
+        <p className="mt-1 text-sm text-dim">
+          {dismissed.length === 0
+            ? 'Titles you hide in Explore show up here, so you can bring them back.'
+            : `${dismissed.length} ${dismissed.length === 1 ? 'title' : 'titles'} hidden from Explore.`}
+        </p>
+        {dismissed.length > 0 && (
+          <button
+            onClick={() => setShowHidden((v) => !v)}
+            className="mt-3 flex items-center gap-2 rounded-xl border border-line px-4 py-2.5 text-sm font-semibold"
+          >
+            <EyeOff size={16} /> {showHidden ? 'Hide list' : 'Show list'}
+          </button>
+        )}
+        {showHidden && (
+          <ul className="mt-3 flex flex-col divide-y divide-line">
+            {[...dismissed].sort((a, b) => b.at - a.at).map((d) => (
+              <li key={d.id} className="flex items-center gap-3 py-2">
+                <p className="min-w-0 flex-1 truncate text-sm">{d.title}</p>
+                <button onClick={() => undismiss(d.id)} className="text-sm font-semibold text-ember">
+                  Bring back
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className="mt-3 rounded-2xl border border-line bg-panel p-4">
