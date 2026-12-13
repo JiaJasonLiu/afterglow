@@ -103,6 +103,7 @@ export function SeasonBlock({
       toggleEpisode(item.id, season.n, ep.n);
       return;
     }
+    if (!hasAired(ep, today)) return;
     const earlier = earlierUnwatched(item, season.n, ep.n);
     if (earlier.length > 0) setCatchUp({ ep, earlier });
     else markEpisode(ep, []);
@@ -157,6 +158,7 @@ export function SeasonBlock({
               <div key={ep.n} className="flex items-center gap-3 border-b border-line/50 px-3.5 py-2.5 last:border-b-0">
                 <button
                   onClick={() => toggle(ep)}
+                  disabled={upcoming}
                   aria-label={checkIn ? 'Unmark episode' : 'Mark episode watched'}
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-transform active:scale-90 ${
                     checkIn ? 'glow-gradient border-transparent text-ink' : `border-line text-dim ${upcoming ? 'border-dashed opacity-50' : ''}`
@@ -187,6 +189,7 @@ export function SeasonBlock({
           item={item}
           seasonN={season.n}
           ep={viewing}
+          upcoming={!hasAired(viewing, today)}
           onToggle={() => toggle(viewing)}
           onClose={() => setViewing(null)}
         />
@@ -217,11 +220,12 @@ export function SeasonBlock({
 }
 
 function EpisodeSheet({
-  item, seasonN, ep, onToggle, onClose,
+  item, seasonN, ep, upcoming, onToggle, onClose,
 }: {
   item: MediaItem;
   seasonN: number;
   ep: EpisodeInfo;
+  upcoming: boolean;
   onToggle: () => void;
   onClose: () => void;
 }) {
@@ -301,12 +305,13 @@ function EpisodeSheet({
       <div className="shrink-0 border-t border-line p-4">
         <button
           onClick={onToggle}
+          disabled={!checkIn && upcoming}
           className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 font-bold transition-transform active:scale-[0.98] ${
-            checkIn ? 'border border-line text-dim' : 'glow-gradient text-ink'
+            checkIn || upcoming ? 'border border-line text-dim' : 'glow-gradient text-ink'
           }`}
         >
           <Check size={18} />
-          {checkIn ? `Watched ${new Date(checkIn.at).toLocaleDateString()}` : 'Mark watched'}
+          {checkIn ? `Watched ${new Date(checkIn.at).toLocaleDateString()}` : upcoming ? 'Not aired yet' : 'Mark watched'}
         </button>
       </div>
     </Sheet>
