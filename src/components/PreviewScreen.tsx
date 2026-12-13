@@ -5,7 +5,7 @@ import { fetchFullItem, IMG, type SearchResult } from '../engine/tmdb.ts';
 import { addItem, hasItem } from '../engine/store.ts';
 import type { MediaItem } from '../engine/types.ts';
 import { Poster, Skeleton } from './ui.tsx';
-import { SeasonBlock } from './DetailScreen.tsx';
+import { ProgressCard, SeasonBlock } from './DetailScreen.tsx';
 
 type FullItem = Awaited<ReturnType<typeof fetchFullItem>>;
 
@@ -108,6 +108,8 @@ export function PreviewScreen({
           {inLibrary ? <Check size={18} /> : full ? <Plus size={18} /> : error ? null : <Loader2 size={18} className="animate-spin" />}
           {inLibrary ? 'In library · Open' : full ? 'Add to library' : error ? 'Unavailable' : 'Loading…'}
         </button>
+
+        {items[id]?.type === 'tv' && <ProgressCard item={items[id]} />}
 
         {error && <p className="text-sm text-rose">{error}</p>}
 

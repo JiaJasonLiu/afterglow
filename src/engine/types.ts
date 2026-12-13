@@ -2,7 +2,7 @@
 
 export type MediaType = 'tv' | 'movie';
 
-export type WatchStatus = 'watching' | 'completed' | 'plan' | 'dropped';
+export type WatchStatus = 'watching' | 'completed' | 'plan' | 'onhold' | 'dropped';
 
 export type EmotionId = 'loved' | 'fun' | 'moved' | 'mindblown' | 'meh' | 'angry';
 
@@ -127,6 +127,14 @@ export function progressOf(item: MediaItem): number {
 /** `today` is the local date as YYYY-MM-DD; an episode with no date hasn't aired (TMDB leaves future ones blank) */
 export function hasAired(ep: EpisodeInfo, today: string): boolean {
   return !!ep.airDate && ep.airDate <= today;
+}
+
+export function shortSeasonName(name: string): string {
+  return name.replace(/^season (\d+)(?=\s*[:–—-])/i, 'S$1');
+}
+
+export function airedEpisodes(season: SeasonInfo, today: string): EpisodeInfo[] {
+  return season.episodes.filter((ep) => hasAired(ep, today));
 }
 
 /** Next unwatched episode in airing order, or null when caught up */

@@ -27,6 +27,7 @@ const STATUSES: { id: StatusFilter; label: string }[] = [
   { id: 'watching', label: 'Watching' },
   { id: 'plan', label: 'Watchlist' },
   { id: 'completed', label: 'Completed' },
+  { id: 'onhold', label: 'On hold' },
   { id: 'dropped', label: 'Dropped' },
 ];
 
@@ -250,7 +251,7 @@ export function LibraryScreen({
       </header>
 
       {!empty && (status !== 'all' || kind !== 'all') && (
-        <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]">
+        <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
           {status !== 'all' && (
             <ActiveChip label={STATUSES.find((s) => s.id === status)!.label} onClear={() => setStatus('all')} />
           )}

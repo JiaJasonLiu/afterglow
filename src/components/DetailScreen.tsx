@@ -16,12 +16,14 @@ import {
   toggleMovieWatched,
 } from '../engine/store.ts';
 import {
+  airedEpisodes,
   earlierUnwatched,
   emotionById,
   epKey,
   hasAired,
   nextEpisode,
   progressOf,
+  shortSeasonName,
   totalCount,
   watchedCount,
   type EmotionId,
@@ -33,7 +35,7 @@ import { fetchEpisodeDetails, fetchSeasonDetails, IMG, type EpisodeDetails } fro
 import { localToday } from '../engine/schedule.ts';
 import { EmotionPicker, EmotionPopSheet, Poster, ProgressBar, Sheet, Skeleton, StarRating, STATUS_LABEL } from './ui.tsx';
 
-const STATUS_ORDER: WatchStatus[] = ['watching', 'plan', 'completed', 'dropped'];
+const STATUS_ORDER: WatchStatus[] = ['plan', 'watching', 'completed', 'onhold', 'dropped'];
 
 function airLabel(airDate: string | undefined, today: string): string {
   if (!airDate) return 'TBA';
@@ -76,9 +78,10 @@ export function SeasonBlock({
 
   const w = item.watched ?? {};
   const done = season.episodes.filter((ep) => w[epKey(season.n, ep.n)]).length;
-  const allDone = done === season.episodes.length && season.episodes.length > 0;
   const today = localToday();
-  const toAir = season.episodes.filter((ep) => !hasAired(ep, today)).length;
+  const aired = airedEpisodes(season, today);
+  const toAir = season.episodes.length - aired.length;
+  const allDone = aired.length > 0 && aired.every((ep) => w[epKey(season.n, ep.n)]);
 
   const markEpisode = (ep: EpisodeInfo, earlier: { season: number; ep: EpisodeInfo }[]) => {
     beforeChange?.();
@@ -90,7 +93,7 @@ export function SeasonBlock({
     beforeChange?.();
     markWatched(item.id, [
       ...earlier.map((e) => ({ season: e.season, episode: e.ep.n })),
-      ...season.episodes.map((ep) => ({ season: season.n, episode: ep.n })),
+      ...aired.map((ep) => ({ season: season.n, episode: ep.n })),
     ]);
   };
 
@@ -117,7 +120,7 @@ export function SeasonBlock({
     <div className="overflow-hidden rounded-2xl border border-line bg-panel">
       <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 p-3.5">
         <div className="min-w-0 flex-1 text-left">
-          <p className="truncate font-semibold">{season.name}</p>
+          <p className="truncate font-semibold">{shortSeasonName(season.name)}</p>
           <p className="font-mono text-[11px] text-dim">
             {seasonSummary(done, season.episodes.length, toAir)}
           </p>
@@ -134,8 +137,9 @@ export function SeasonBlock({
             if (earlier.length > 0) setCatchUp({ earlier });
             else markWholeSeason([]);
           }}
+          disabled={aired.length === 0}
           aria-label={allDone ? 'Unmark season' : 'Mark season watched'}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors ${
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-30 ${
             allDone ? 'glow-gradient border-transparent text-ink' : 'border-line text-dim'
           }`}
         >
@@ -190,7 +194,7 @@ export function SeasonBlock({
 
       {catchUp && (
         <CatchUpSheet
-          target={catchUp.ep ? `S${season.n}E${catchUp.ep.n}` : season.name}
+          target={catchUp.ep ? `S${season.n}E${catchUp.ep.n}` : shortSeasonName(season.name)}
           earlier={catchUp.earlier}
           justThis={catchUp.ep ? 'Just this episode' : 'Just this season'}
           onAnswer={resolveCatchUp}
@@ -342,11 +346,86 @@ function CatchUpSheet({
   );
 }
 
+function StatusSheet({
+  title, current, onPick, onClose,
+}: { title: string; current: WatchStatus; onPick: (s: WatchStatus) => void; onClose: () => void }) {
+  return (
+    <Sheet label={`Status for ${title}`} onClose={onClose} className="rounded-3xl border border-line bg-panel p-5 shadow-2xl">
+      <p className="text-center text-xs font-semibold tracking-[0.2em] text-dim uppercase">Status</p>
+      <p className="mt-1 text-center text-lg font-semibold">{title}</p>
+      <div className="mt-4 flex flex-col gap-2">
+        {STATUS_ORDER.map((s) => (
+          <button
+            key={s}
+            onClick={() => onPick(s)}
+            aria-pressed={s === current}
+            className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left font-semibold ${
+              s === current ? 'glow-gradient border-transparent text-ink' : 'border-line text-dim'
+            }`}
+          >
+            {STATUS_LABEL[s]}
+            {s === current && <Check size={16} />}
+          </button>
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+
+export function ProgressCard({ item }: { item: MediaItem }) {
+  const [pending, setPending] = useState<{ season: number; episode: number; name: string } | null>(null);
+  const next = useMemo(() => nextEpisode(item), [item]);
+  const progress = progressOf(item);
+
+  const checkIn = () => {
+    const result = checkInNext(item.id);
+    if (result) setPending(result);
+  };
+
+  return (
+    <>
+      <div className="rounded-3xl border border-line bg-panel p-4">
+        <div className="flex items-center justify-between">
+          <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Progress</p>
+          <p className="font-mono text-[11px] text-dim">
+            {watchedCount(item)}/{totalCount(item)} eps
+          </p>
+        </div>
+        <ProgressBar value={progress} className="mt-2 h-1.5" />
+        {next ? (
+          <button
+            onClick={checkIn}
+            className="glow-gradient mt-4 flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 font-bold text-ink transition-transform active:scale-[0.98]"
+          >
+            <Play size={18} fill="currentColor" />
+            <span>
+              Mark S{next.season}E{next.ep.n} watched
+            </span>
+          </button>
+        ) : totalCount(item) > 0 ? (
+          <p className="glow-text mt-4 text-center font-semibold">You're all caught up ✦</p>
+        ) : null}
+        {next && <p className="mt-2 truncate text-center text-xs text-dim">{next.ep.name}</p>}
+      </div>
+      {pending && (
+        <EmotionPopSheet
+          title={`S${pending.season}E${pending.episode} · ${pending.name}`}
+          onPick={(e) => {
+            setEpisodeEmotion(item.id, pending.season, pending.episode, e);
+            setPending(null);
+          }}
+          onSkip={() => setPending(null)}
+        />
+      )}
+    </>
+  );
+}
+
 export function DetailScreen({ id, onBack }: { id: string; onBack: () => void }) {
   const { items, posterUrls } = useStore();
   const item = items[id];
-  const [pending, setPending] = useState<{ season: number; episode: number; name: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [pickingStatus, setPickingStatus] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState('');
 
@@ -365,16 +444,10 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
     }
   };
 
-  const next = useMemo(() => (item?.type === 'tv' ? nextEpisode(item) : null), [item]);
   if (!item) return null;
 
-  const progress = progressOf(item);
   const glow = item.emotion ? emotionById(item.emotion).color : '#FFB454';
 
-  const checkIn = () => {
-    const result = checkInNext(id);
-    if (result) setPending(result);
-  };
 
   return (
     <div className="pb-28">
@@ -430,45 +503,26 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
 
       <div className="mt-5 flex flex-col gap-5 px-4">
         {/* status row */}
-        <div className="flex gap-2 overflow-x-auto [scrollbar-width:none]">
-          {STATUS_ORDER.map((s) => (
-            <button
-              key={s}
-              onClick={() => setStatus(id, s)}
-              className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                item.status === s ? 'glow-gradient border-transparent text-ink' : 'border-line text-dim'
-              }`}
-            >
-              {STATUS_LABEL[s]}
-            </button>
-          ))}
-        </div>
+        <button
+          onClick={() => setPickingStatus(true)}
+          aria-haspopup="dialog"
+          className="glow-gradient flex items-center gap-1 self-start rounded-full px-3.5 py-1.5 text-xs font-semibold text-ink"
+        >
+          {STATUS_LABEL[item.status]}
+          <ChevronDown size={14} />
+        </button>
+        {pickingStatus && (
+          <StatusSheet
+            title={item.title}
+            current={item.status}
+            onPick={(s) => { setStatus(id, s); setPickingStatus(false); }}
+            onClose={() => setPickingStatus(false)}
+          />
+        )}
 
         {/* the check-in loop */}
         {item.type === 'tv' ? (
-          <div className="rounded-3xl border border-line bg-panel p-4">
-            <div className="flex items-center justify-between">
-              <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Progress</p>
-              <p className="font-mono text-[11px] text-dim">
-                {watchedCount(item)}/{totalCount(item)} eps
-              </p>
-            </div>
-            <ProgressBar value={progress} className="mt-2 h-1.5" />
-            {next ? (
-              <button
-                onClick={checkIn}
-                className="glow-gradient mt-4 flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 font-bold text-ink transition-transform active:scale-[0.98]"
-              >
-                <Play size={18} fill="currentColor" />
-                <span>
-                  Mark S{next.season}E{next.ep.n} watched
-                </span>
-              </button>
-            ) : totalCount(item) > 0 ? (
-              <p className="glow-text mt-4 text-center font-semibold">You're all caught up ✦</p>
-            ) : null}
-            {next && <p className="mt-2 truncate text-center text-xs text-dim">{next.ep.name}</p>}
-          </div>
+          <ProgressCard item={item} />
         ) : (
           <button
             onClick={() => toggleMovieWatched(id)}
@@ -517,17 +571,6 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
           </div>
         )}
       </div>
-
-      {pending && (
-        <EmotionPopSheet
-          title={`S${pending.season}E${pending.episode} · ${pending.name}`}
-          onPick={(e) => {
-            setEpisodeEmotion(id, pending.season, pending.episode, e);
-            setPending(null);
-          }}
-          onSkip={() => setPending(null)}
-        />
-      )}
 
       {confirmDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/70 px-6 backdrop-blur-sm" onClick={() => setConfirmDelete(false)}>

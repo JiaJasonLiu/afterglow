@@ -75,3 +75,9 @@ dialog.sheet::backdrop {
 
 /* thin scrollbars on desktop preview */
 * { scrollbar-width: thin; scrollbar-color: #2e2839 transparent; }
+
+/* swipeable chip rows: scrollbar-width alone misses WebKit */
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}

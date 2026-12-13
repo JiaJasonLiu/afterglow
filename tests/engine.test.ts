@@ -1,7 +1,7 @@
 // Headless engine tests — pure logic, no DOM, no IndexedDB.
 import assert from 'node:assert/strict';
 import {
-  earlierUnwatched, epKey, hasAired, nextEpisode, progressOf, totalCount, watchedCount, minutesWatched,
+  airedEpisodes, earlierUnwatched, epKey, hasAired, nextEpisode, progressOf, shortSeasonName, totalCount, watchedCount, minutesWatched,
   type MediaItem,
 } from '../src/engine/types.ts';
 import { computeStats } from '../src/engine/stats.ts';
@@ -25,6 +25,20 @@ assert.equal(hasAired({ n: 1, name: 'a', airDate: '2026-12-12' }, '2026-12-13'),
 assert.equal(hasAired({ n: 1, name: 'a', airDate: '2026-12-13' }, '2026-12-13'), true);
 assert.equal(hasAired({ n: 1, name: 'a', airDate: '2026-12-14' }, '2026-12-13'), false);
 assert.equal(hasAired({ n: 1, name: 'a' }, '2026-12-13'), false);
+
+// marking a whole season only covers what has aired
+assert.deepEqual(
+  airedEpisodes({ n: 1, name: 'S1', episodes: [
+    { n: 1, name: 'a', airDate: '2026-12-06' }, { n: 2, name: 'b', airDate: '2026-12-13' },
+    { n: 3, name: 'c', airDate: '2026-12-20' }, { n: 4, name: 'd' },
+  ]}, '2026-12-13').map((ep) => ep.n),
+  [1, 2],
+);
+
+// a season with a subtitle shows as S<n>; a bare "Season <n>" stays whole
+assert.equal(shortSeasonName('Season 17: Thousand-Year Blood War'), 'S17: Thousand-Year Blood War');
+assert.equal(shortSeasonName('Season 2'), 'Season 2');
+assert.equal(shortSeasonName('Specials'), 'Specials');
 
 // specials excluded from progress
 assert.equal(totalCount(show()), 4);
@@ -273,6 +287,29 @@ console.log('✓ buildSchedule tests passed');
   // specials come from TMDB's own season 0 instead, so their numbering never changes
   assert.deepEqual(apothecary.map((s) => [s.n, s.episodes.length]), [[1, 24], [2, 24], [3, 12]]);
   assert.deepEqual(apothecary[2].episodes[0].tmdb, { s: 1, e: 49 });
+  // Bleach: TMDB's 366 + 50 episodes, split by a group whose seasons carry subtitles
+  const bleachSeasons = [{ season_number: 1, episode_count: 366 }, { season_number: 2, episode_count: 50 }];
+  const bleach = seasonsFromGroup({
+    groups: [
+      { name: 'Season 1: The Substitute', order: 1, episodes: range(1, 300).map((e) => ep(1, e, e - 1)) },
+      { name: 'Season 2: The Entry', order: 2, episodes: range(301, 366).map((e) => ep(1, e, e - 301)) },
+      { name: 'Season 17: Thousand-Year Blood War: The Blood Warfare', order: 3, episodes: range(1, 50).map((e) => ep(2, e, e - 1)) },
+    ],
+  }, bleachSeasons);
+  assert.ok(bleach);
+  assert.deepEqual(bleach.map((s) => [s.n, s.name, s.episodes.length]), [
+    [1, 'Season 1: The Substitute', 300], [2, 'Season 2: The Entry', 66],
+    [3, 'Season 17: Thousand-Year Blood War: The Blood Warfare', 50],
+  ]);
+  // a number with more after it but no separator is not a season name
+  assert.equal(seasonsFromGroup({
+    groups: [
+      { name: 'Season 1 Part 1', order: 1, episodes: range(1, 300).map((e) => ep(1, e, e - 1)) },
+      { name: 'Season 1 Part 2', order: 2, episodes: range(301, 366).map((e) => ep(1, e, e - 301)) },
+      { name: 'Season 2', order: 3, episodes: range(1, 50).map((e) => ep(2, e, e - 1)) },
+    ],
+  }, bleachSeasons), undefined);
+
   // a specials sub-group alone doesn't make it a finer split
   assert.equal(seasonsFromGroup({
     groups: [specialsSub, { name: 'Season 1', order: 1, episodes: range(1, 60).map((e) => ep(1, e, e - 1)) }],

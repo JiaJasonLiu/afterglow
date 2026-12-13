@@ -168,7 +168,7 @@ function withAutoStatus(item: MediaItem): MediaItem {
   const done = watchedCount(item);
   const total = totalCount(item);
   if (total > 0 && done >= total) return { ...item, status: 'completed' };
-  if (done > 0 && item.status === 'plan') return { ...item, status: 'watching' };
+  if (done > 0 && (item.status === 'plan' || item.status === 'onhold')) return { ...item, status: 'watching' };
   return item;
 }
 

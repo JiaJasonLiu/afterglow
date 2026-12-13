@@ -172,5 +172,6 @@ export const STATUS_LABEL: Record<MediaItem['status'], string> = {
   watching: 'Watching',
   completed: 'Completed',
   plan: 'Watchlist',
+  onhold: 'On hold',
   dropped: 'Dropped',
 };
