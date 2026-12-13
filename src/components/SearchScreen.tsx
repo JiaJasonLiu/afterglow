@@ -3,10 +3,11 @@ import { Check, Loader2, Plus, SearchIcon } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
 import { searchMulti, IMG, type SearchResult } from '../engine/tmdb.ts';
 import { addFromSearch } from '../engine/store.ts';
+import { PreviewScreen } from './PreviewScreen.tsx';
 
 function ResultRow({
-  result, inLibrary, onAdded, onOpen,
-}: { result: SearchResult; inLibrary: boolean; onAdded: (id: string) => void; onOpen: (id: string) => void }) {
+  result, inLibrary, onOpen, onPreview,
+}: { result: SearchResult; inLibrary: boolean; onOpen: (id: string) => void; onPreview: () => void }) {
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState(inLibrary);
   const id = `${result.type}-${result.tmdbId}`;
@@ -15,9 +16,8 @@ function ResultRow({
     if (added || busy) return;
     setBusy(true);
     try {
-      const item = await addFromSearch(result);
+      await addFromSearch(result);
       setAdded(true);
-      onAdded(item.id);
     } catch (e) {
       alert(e instanceof Error ? e.message : 'Could not add this title.');
     } finally {
@@ -29,7 +29,7 @@ function ResultRow({
 
   return (
     <div className="flex items-center gap-3 rounded-2xl border border-line bg-panel p-2.5">
-      <button onClick={() => (added ? onOpen(id) : void add())} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+      <button onClick={() => (added ? onOpen(id) : onPreview())} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         {result.posterPath ? (
           <img src={IMG(result.posterPath, 'w92')} alt="" className="h-16 w-11 shrink-0 rounded-lg object-cover" />
         ) : (
@@ -58,18 +58,39 @@ function ResultRow({
   );
 }
 
+// Outlives the component so the search survives switching tabs or opening a title.
+const lastSearch: { query: string; results: SearchResult[]; resultsFor?: string; preview: SearchResult | null } = {
+  query: '',
+  results: [],
+  preview: null,
+};
+
 export function SearchScreen({ onOpenItem }: { onOpenItem: (id: string) => void }) {
   const { items } = useStore();
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<SearchResult[]>([]);
+  const [query, setQuery] = useState(lastSearch.query);
+  const [results, setResults] = useState<SearchResult[]>(lastSearch.results);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState('');
+  const [preview, setPreviewState] = useState<SearchResult | null>(lastSearch.preview);
+  const setPreview = (r: SearchResult | null) => {
+    lastSearch.preview = r;
+    setPreviewState(r);
+  };
   const seq = useRef(0);
 
   useEffect(() => {
+    lastSearch.query = query;
     const q = query.trim();
     if (!q) {
       setResults([]);
+      lastSearch.results = [];
+      lastSearch.resultsFor = undefined;
+      setSearching(false);
+      return;
+    }
+    if (q === lastSearch.resultsFor) {
+      ++seq.current;
+      setResults(lastSearch.results);
       setSearching(false);
       return;
     }
@@ -80,6 +101,8 @@ export function SearchScreen({ onOpenItem }: { onOpenItem: (id: string) => void 
         const res = await searchMulti(q);
         if (seq.current !== mySeq) return;
         setResults(res);
+        lastSearch.results = res;
+        lastSearch.resultsFor = q;
         setError('');
       } catch (e) {
         if (seq.current !== mySeq) return;
@@ -90,6 +113,8 @@ export function SearchScreen({ onOpenItem }: { onOpenItem: (id: string) => void 
     }, 300);
     return () => clearTimeout(t);
   }, [query]);
+
+  if (preview) return <PreviewScreen result={preview} onBack={() => setPreview(null)} onOpenItem={onOpenItem} />;
 
   return (
     <div className="px-4">
@@ -118,8 +143,8 @@ export function SearchScreen({ onOpenItem }: { onOpenItem: (id: string) => void 
             key={`${r.type}-${r.tmdbId}`}
             result={r}
             inLibrary={Boolean(items[`${r.type}-${r.tmdbId}`])}
-            onAdded={() => undefined}
             onOpen={onOpenItem}
+            onPreview={() => setPreview(r)}
           />
         ))}
         {!searching && query.trim() && results.length === 0 && !error && (
@@ -127,7 +152,7 @@ export function SearchScreen({ onOpenItem }: { onOpenItem: (id: string) => void 
         )}
         {!query.trim() && (
           <p className="mt-10 text-center text-sm text-dim">
-            Type to search TMDB. Tap <span className="text-ember">+</span> to add a title — episodes download for offline tracking.
+            Type to search TMDB. Tap a title to see its details, or <span className="text-ember">+</span> to add it straight away — episodes download for offline tracking.
           </p>
         )}
       </div>

@@ -105,7 +105,10 @@ export function hasItem(type: string, tmdbId: number): boolean {
 
 /** Add from a search result: fetch full details + cache poster. */
 export async function addFromSearch(result: SearchResult): Promise<MediaItem> {
-  const full = await fetchFullItem(result.type, result.tmdbId);
+  return addItem(await fetchFullItem(result.type, result.tmdbId));
+}
+
+export function addItem(full: Awaited<ReturnType<typeof fetchFullItem>>): MediaItem {
   const item: MediaItem = {
     ...full,
     status: 'plan',

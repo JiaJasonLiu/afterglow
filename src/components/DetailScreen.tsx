@@ -30,7 +30,9 @@ import { EmotionPicker, EmotionPopSheet, Poster, ProgressBar, StarRating, STATUS
 
 const STATUS_ORDER: WatchStatus[] = ['watching', 'plan', 'completed', 'dropped'];
 
-function SeasonBlock({ item, seasonN }: { item: MediaItem; seasonN: number }) {
+export function SeasonBlock({
+  item, seasonN, beforeChange,
+}: { item: MediaItem; seasonN: number; beforeChange?: () => void }) {
   const season = item.seasons?.find((s) => s.n === seasonN);
   const [open, setOpen] = useState(false);
   const [pendingEmotion, setPendingEmotion] = useState<{ ep: number; name: string } | null>(null);
@@ -52,6 +54,7 @@ function SeasonBlock({ item, seasonN }: { item: MediaItem; seasonN: number }) {
         <button
           onClick={(e) => {
             e.stopPropagation();
+            beforeChange?.();
             markSeason(item.id, season.n, !allDone);
           }}
           aria-label={allDone ? 'Unmark season' : 'Mark season watched'}
@@ -72,6 +75,7 @@ function SeasonBlock({ item, seasonN }: { item: MediaItem; seasonN: number }) {
               <div key={ep.n} className="flex items-center gap-3 border-b border-line/50 px-3.5 py-2.5 last:border-b-0">
                 <button
                   onClick={() => {
+                    beforeChange?.();
                     const nowWatched = toggleEpisode(item.id, season.n, ep.n);
                     if (nowWatched) setPendingEmotion({ ep: ep.n, name: `S${season.n}E${ep.n} · ${ep.name}` });
                   }}
@@ -182,7 +186,7 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
         </div>
       </div>
 
-      <div className="-mt-16 flex items-end gap-4 px-4">
+      <div className="relative -mt-16 flex items-end gap-4 px-4">
         <Poster item={item} posterUrl={posterUrls[item.id]} className="h-36 w-24 shrink-0 rounded-xl border border-line shadow-xl" />
         <div className="min-w-0 pb-1">
           <h1 className="text-xl leading-tight font-bold">{item.title}</h1>
