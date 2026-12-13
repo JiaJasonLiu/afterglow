@@ -10,7 +10,10 @@ export interface ScheduleEntry extends NextAiring {
 export interface Schedule {
   today: ScheduleEntry[];
   tomorrow: ScheduleEntry[];
+  /** after tomorrow, up to Sunday */
   thisWeek: ScheduleEntry[];
+  /** the Monday to Sunday after that */
+  nextWeek: ScheduleEntry[];
   later: ScheduleEntry[];
   /** still running, but TMDB has no date for the next episode */
   noDate: MediaItem[];
@@ -19,9 +22,15 @@ export interface Schedule {
 const ENDED = new Set(['Ended', 'Canceled']);
 
 /** Whole days between two YYYY-MM-DD dates, without time zones getting involved */
+const utc = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+
 function daysBetween(from: string, to: string): number {
-  const utc = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
   return Math.round((utc(to) - utc(from)) / 86_400_000);
+}
+
+/** Weeks end on Sunday: 0 on a Sunday, 6 on a Monday */
+function daysToSunday(date: string): number {
+  return (7 - new Date(utc(date)).getUTCDay()) % 7;
 }
 
 /** Fallback for shows not checked yet: first stored episode dated today or later */
@@ -45,7 +54,8 @@ function inOurNumbering(item: MediaItem, next: NextAiring): NextAiring {
 
 /** `today` is the local date as YYYY-MM-DD */
 export function buildSchedule(items: MediaItem[], today: string): Schedule {
-  const out: Schedule = { today: [], tomorrow: [], thisWeek: [], later: [], noDate: [] };
+  const out: Schedule = { today: [], tomorrow: [], thisWeek: [], nextWeek: [], later: [], noDate: [] };
+  const weekEnd = daysToSunday(today);
   for (const item of items) {
     if (item.type !== 'tv' || item.status === 'dropped') continue;
     if (item.airing && ENDED.has(item.airing.status)) continue;
@@ -60,10 +70,11 @@ export function buildSchedule(items: MediaItem[], today: string): Schedule {
     const entry = { ...next, item, daysAway };
     if (daysAway === 0) out.today.push(entry);
     else if (daysAway === 1) out.tomorrow.push(entry);
-    else if (daysAway <= 7) out.thisWeek.push(entry);
+    else if (daysAway <= weekEnd) out.thisWeek.push(entry);
+    else if (daysAway <= weekEnd + 7) out.nextWeek.push(entry);
     else out.later.push(entry);
   }
-  for (const list of [out.today, out.tomorrow, out.thisWeek, out.later]) {
+  for (const list of [out.today, out.tomorrow, out.thisWeek, out.nextWeek, out.later]) {
     list.sort((a, b) => a.daysAway - b.daysAway || a.item.title.localeCompare(b.item.title));
   }
   out.noDate.sort((a, b) => a.title.localeCompare(b.title));

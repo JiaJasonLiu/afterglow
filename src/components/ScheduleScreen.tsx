@@ -101,6 +101,7 @@ export function ScheduleScreen({ onOpenItem }: { onOpenItem: (id: string) => voi
       {schedule.today.length > 0 && <Section title="Today">{rows(schedule.today)}</Section>}
       {schedule.tomorrow.length > 0 && <Section title="Tomorrow">{rows(schedule.tomorrow)}</Section>}
       {schedule.thisWeek.length > 0 && <Section title="This week">{rows(schedule.thisWeek)}</Section>}
+      {schedule.nextWeek.length > 0 && <Section title="Next week">{rows(schedule.nextWeek)}</Section>}
       {schedule.later.length > 0 && <Section title="Later">{rows(schedule.later)}</Section>}
       {schedule.noDate.length > 0 && (
         <Section title="Returning · no date yet">

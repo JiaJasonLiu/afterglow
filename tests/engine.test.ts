@@ -194,19 +194,32 @@ const sched = buildSchedule([
 
 assert.deepEqual(sched.today.map((e) => e.item.id), ['tv-1']);
 assert.deepEqual(sched.tomorrow.map((e) => e.item.id), ['tv-2']);
-assert.deepEqual(sched.thisWeek.map((e) => e.item.id), ['tv-3', 'tv-9']); // within 7 days, soonest first
+// today is a Sunday, so this week is over and Monday onwards is next week
+assert.deepEqual(sched.thisWeek, []);
+assert.deepEqual(sched.nextWeek.map((e) => e.item.id), ['tv-3', 'tv-9']); // soonest first
 assert.deepEqual(sched.later.map((e) => e.item.id), ['tv-4']);
 assert.deepEqual(sched.noDate.map((i) => i.id), ['tv-5', 'tv-8']);
-assert.equal(sched.thisWeek[0].daysAway, 6);
+assert.equal(sched.nextWeek[0].daysAway, 6);
 assert.equal(sched.later[0].daysAway, 50);
+
+// midweek: Wednesday 16th → this week runs to Sunday 20th, next week is 21st–27th
+const weekOf = (airDate: string) => {
+  const s = buildSchedule([airingShow(12, { airing: { status: 'Returning Series', next: next(airDate) } })], '2026-12-16');
+  return (['today', 'tomorrow', 'thisWeek', 'nextWeek', 'later'] as const).find((k) => s[k].length > 0);
+};
+assert.equal(weekOf('2026-12-18'), 'thisWeek');
+assert.equal(weekOf('2026-12-20'), 'thisWeek');
+assert.equal(weekOf('2026-12-21'), 'nextWeek');
+assert.equal(weekOf('2026-12-27'), 'nextWeek');
+assert.equal(weekOf('2026-12-28'), 'later');
 
 // not checked yet: falls back to the first future-dated episode in stored seasons
 const unchecked = airingShow(10, { seasons: [
   { n: 1, name: 'S1', episodes: [{ n: 1, name: 'Aired', airDate: '2026-11-01' }, { n: 2, name: 'Soon', airDate: '2026-12-15' }] },
 ]});
 const fallback = buildSchedule([unchecked], today);
-assert.equal(fallback.thisWeek[0].episode, 2);
-assert.equal(fallback.thisWeek[0].name, 'Soon');
+assert.equal(fallback.nextWeek[0].episode, 2);
+assert.equal(fallback.nextWeek[0].name, 'Soon');
 
 // a show split by an episode group: TMDB's S1E35 is our S2E10
 const splitAiring = airingShow(11, {
