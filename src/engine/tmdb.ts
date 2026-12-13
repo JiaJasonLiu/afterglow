@@ -164,22 +164,34 @@ interface TmdbGroupDetail {
   groups: { name: string; order: number; episodes: TmdbGroupEpisode[] }[];
 }
 
-/** A "Seasons" group covering every regular episode, split finer than TMDB's own seasons */
-export function pickSeasonsGroup(
-  seasons: { season_number: number; episode_count: number }[],
-  groups: TmdbGroupSummary[],
-): string | undefined {
+type TmdbSeasonSummary = { season_number: number; episode_count: number };
+
+const regularOf = (seasons: TmdbSeasonSummary[]) => {
   const regular = seasons.filter((s) => s.season_number > 0);
-  const total = regular.reduce((sum, s) => sum + s.episode_count, 0);
+  return { count: regular.length, episodes: regular.reduce((sum, s) => sum + s.episode_count, 0) };
+};
+
+/** A likely "Seasons" group, judged from the summary alone; seasonsFromGroup makes the real check */
+export function pickSeasonsGroup(seasons: TmdbSeasonSummary[], groups: TmdbGroupSummary[]): string | undefined {
+  const regular = regularOf(seasons);
+  // totals can't be matched exactly here: the group's specials often differ from TMDB's own
   return groups.find(
-    (g) => /season/i.test(g.name) && g.episode_count === total && g.group_count > regular.length,
+    (g) => /season/i.test(g.name) && g.group_count > regular.count && g.episode_count >= regular.episodes,
   )?.id;
 }
 
-/** Seasons built from a group, or undefined when its sub-groups aren't all "Season N" */
-export function seasonsFromGroup(detail: TmdbGroupDetail): SeasonInfo[] | undefined {
-  const groups = [...detail.groups].sort((a, b) => a.order - b.order);
-  if (!groups.length || !groups.every((g) => /^season \d+$/i.test(g.name.trim()))) return undefined;
+/**
+ * Seasons built from a group, or undefined unless its "Season N" sub-groups (specials aside)
+ * hold exactly TMDB's regular episodes, split into more seasons than TMDB has
+ */
+export function seasonsFromGroup(detail: TmdbGroupDetail, seasons: TmdbSeasonSummary[]): SeasonInfo[] | undefined {
+  // specials are taken from TMDB's own season 0, so their numbering never changes
+  const groups = detail.groups.filter((g) => !/^specials$/i.test(g.name.trim())).sort((a, b) => a.order - b.order);
+  if (!groups.every((g) => /^season \d+$/i.test(g.name.trim()))) return undefined;
+  const episodes = groups.flatMap((g) => g.episodes);
+  const regular = regularOf(seasons);
+  if (groups.length <= regular.count || episodes.length !== regular.episodes) return undefined;
+  if (episodes.some((e) => e.season_number === 0)) return undefined;
   return groups.map((g, i) => ({
     n: i + 1,
     name: g.name,
@@ -199,7 +211,7 @@ export function seasonsFromGroup(detail: TmdbGroupDetail): SeasonInfo[] | undefi
 async function fetchGroupedSeasons(s: TmdbShow): Promise<SeasonInfo[] | undefined> {
   const groupId = pickSeasonsGroup(s.seasons ?? [], s.episode_groups?.results ?? []);
   if (!groupId) return undefined;
-  const split = seasonsFromGroup(await getJson<TmdbGroupDetail>(`/tv/episode_group/${groupId}`));
+  const split = seasonsFromGroup(await getJson<TmdbGroupDetail>(`/tv/episode_group/${groupId}`), s.seasons ?? []);
   if (!split) return undefined;
   const hasSpecials = (s.seasons ?? []).some((x) => x.season_number === 0);
   return [...(hasSpecials ? await fetchSeasons(s.id, [0]) : []), ...split];

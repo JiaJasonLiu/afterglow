@@ -237,14 +237,46 @@ console.log('✓ buildSchedule tests passed');
       { name: 'Season 2', order: 1, episodes: range(26, 37).reverse().map((e) => ep(1, e, e - 26)) },
       { name: 'Season 1', order: 0, episodes: range(1, 25).map((e) => ep(1, e, e - 1)) },
     ],
-  });
+  }, lumped);
   assert.ok(split);
   assert.deepEqual(split.map((s) => [s.n, s.name, s.episodes.length]), [[1, 'Season 1', 25], [2, 'Season 2', 12]]);
   assert.deepEqual(split[1].episodes[0], { n: 1, name: 'Ep 26', airDate: '2026-01-26', runtime: 24, tmdb: { s: 1, e: 26 } });
   assert.deepEqual(split[1].episodes[11].tmdb, { s: 1, e: 37 });
 
   // sub-groups that aren't plain "Season N" (cours, arcs, volumes) are not seasons
-  assert.equal(seasonsFromGroup({ groups: [{ name: 'Cour 1', order: 0, episodes: [ep(1, 1, 0)] }] }), undefined);
+  assert.equal(seasonsFromGroup({ groups: [{ name: 'Cour 1', order: 0, episodes: [ep(1, 1, 0)] }] }, lumped), undefined);
+  // nor is a split that doesn't hold exactly TMDB's regular episodes
+  assert.equal(seasonsFromGroup({
+    groups: [
+      { name: 'Season 1', order: 0, episodes: range(1, 25).map((e) => ep(1, e, e - 1)) },
+      { name: 'Season 2', order: 1, episodes: range(26, 30).map((e) => ep(1, e, e - 26)) },
+    ],
+  }, lumped), undefined);
+
+  // Apothecary Diaries, as TMDB really returns it: 61 specials of its own, but the group's
+  // Specials sub-group holds 50, so its 110 episodes can't be matched from the summary
+  const apothecarySeasons = [{ season_number: 0, episode_count: 61 }, { season_number: 1, episode_count: 60 }];
+  assert.equal(pickSeasonsGroup(apothecarySeasons, [
+    { id: 'seasons', name: 'Seasons', group_count: 4, episode_count: 110 },
+    { id: 'cours', name: 'Cours', group_count: 4, episode_count: 48 },
+  ]), 'seasons');
+  const specialsSub = { name: 'Specials', order: 0, episodes: range(1, 50).map((e) => ep(0, e, e - 1)) };
+  const apothecary = seasonsFromGroup({
+    groups: [
+      specialsSub,
+      { name: 'Season 1', order: 1, episodes: range(1, 24).map((e) => ep(1, e, e - 1)) },
+      { name: 'Season 2', order: 2, episodes: range(25, 48).map((e) => ep(1, e, e - 25)) },
+      { name: 'Season 3', order: 3, episodes: range(49, 60).map((e) => ep(1, e, e - 49)) },
+    ],
+  }, apothecarySeasons);
+  assert.ok(apothecary);
+  // specials come from TMDB's own season 0 instead, so their numbering never changes
+  assert.deepEqual(apothecary.map((s) => [s.n, s.episodes.length]), [[1, 24], [2, 24], [3, 12]]);
+  assert.deepEqual(apothecary[2].episodes[0].tmdb, { s: 1, e: 49 });
+  // a specials sub-group alone doesn't make it a finer split
+  assert.equal(seasonsFromGroup({
+    groups: [specialsSub, { name: 'Season 1', order: 1, episodes: range(1, 60).map((e) => ep(1, e, e - 1)) }],
+  }, apothecarySeasons), undefined);
 
   console.log('✓ episode group tests passed');
 }
