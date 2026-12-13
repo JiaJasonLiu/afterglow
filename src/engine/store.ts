@@ -9,8 +9,10 @@ import {
   totalCount,
   watchedCount,
   type AppState,
+  type CheckIn,
   type EmotionId,
   type MediaItem,
+  type SeasonInfo,
   type WatchStatus,
 } from './types.ts';
 
@@ -244,6 +246,26 @@ export function toggleMovieWatched(id: string): boolean {
 
 // ─── Refresh: pull new episodes/metadata without losing your history ────────
 
+/** Each episode's key by its TMDB position, so progress survives an episode group renumbering it */
+function keysByTmdbPosition(seasons: SeasonInfo[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const s of seasons) {
+    for (const ep of s.episodes) out.set(epKey(ep.tmdb?.s ?? s.n, ep.tmdb?.e ?? ep.n), epKey(s.n, ep.n));
+  }
+  return out;
+}
+
+function rekeyWatched(existing: MediaItem, freshSeasons: SeasonInfo[]): MediaItem['watched'] {
+  if (!existing.watched) return existing.watched;
+  const oldToTmdb = new Map([...keysByTmdbPosition(existing.seasons ?? [])].map(([tmdb, key]) => [key, tmdb]));
+  const tmdbToNew = keysByTmdbPosition(freshSeasons);
+  const out: Record<string, CheckIn> = {};
+  for (const [key, checkIn] of Object.entries(existing.watched)) {
+    out[tmdbToNew.get(oldToTmdb.get(key) ?? key) ?? key] = checkIn;
+  }
+  return out;
+}
+
 /** Pure merge: fresh TMDB data over an existing item, preserving user state. */
 export function mergeRefresh(
   existing: MediaItem,
@@ -262,6 +284,7 @@ export function mergeRefresh(
     seasons: fresh.seasons ?? existing.seasons,
     runtime: fresh.runtime ?? existing.runtime,
     airing: fresh.airing ?? existing.airing,
+    watched: fresh.seasons ? rekeyWatched(existing, fresh.seasons) : existing.watched,
   };
   const newEpisodes = Math.max(0, totalCount(item) - before);
   // a completed show with fresh unwatched episodes goes back to Watching

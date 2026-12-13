@@ -34,6 +34,28 @@ html, body {
   color: transparent;
 }
 
+/* Sheets are native modal dialogs: they stack in the top layer, the page behind goes inert, Esc closes them */
+dialog.sheet {
+  margin: auto auto 0;
+  width: 100%;
+  max-width: 28rem;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+  overscroll-behavior: contain;
+}
+dialog.sheet-card { width: calc(100% - 1.5rem); margin-bottom: 1.5rem; }
+dialog.sheet-tall { height: 80dvh; }
+dialog.sheet::backdrop {
+  background: rgb(15 13 19 / 0.7);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 @keyframes pop-in {
   0% { transform: translateY(14px) scale(0.96); opacity: 0; }
   100% { transform: translateY(0) scale(1); opacity: 1; }

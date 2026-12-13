@@ -80,6 +80,7 @@ interface TmdbShow {
   origin_country?: string[];
   seasons?: { season_number: number; name: string; episode_count: number }[];
   status?: string;
+  episode_groups?: { results?: TmdbGroupSummary[] };
   next_episode_to_air?: { season_number: number; episode_number: number; name?: string; air_date?: string } | null;
 }
 
@@ -141,6 +142,69 @@ async function fetchSeasons(tvId: number, seasonNumbers: number[]): Promise<Seas
   return out.sort((a, b) => a.n - b.n);
 }
 
+// ─── Episode groups: TMDB often files every cour of an anime under Season 1 ──
+
+export interface TmdbGroupSummary {
+  id: string;
+  name: string;
+  group_count: number;
+  episode_count: number;
+}
+
+interface TmdbGroupEpisode {
+  season_number: number;
+  episode_number: number;
+  order: number;
+  name: string;
+  air_date?: string | null;
+  runtime?: number | null;
+}
+
+interface TmdbGroupDetail {
+  groups: { name: string; order: number; episodes: TmdbGroupEpisode[] }[];
+}
+
+/** A "Seasons" group covering every regular episode, split finer than TMDB's own seasons */
+export function pickSeasonsGroup(
+  seasons: { season_number: number; episode_count: number }[],
+  groups: TmdbGroupSummary[],
+): string | undefined {
+  const regular = seasons.filter((s) => s.season_number > 0);
+  const total = regular.reduce((sum, s) => sum + s.episode_count, 0);
+  return groups.find(
+    (g) => /season/i.test(g.name) && g.episode_count === total && g.group_count > regular.length,
+  )?.id;
+}
+
+/** Seasons built from a group, or undefined when its sub-groups aren't all "Season N" */
+export function seasonsFromGroup(detail: TmdbGroupDetail): SeasonInfo[] | undefined {
+  const groups = [...detail.groups].sort((a, b) => a.order - b.order);
+  if (!groups.length || !groups.every((g) => /^season \d+$/i.test(g.name.trim()))) return undefined;
+  return groups.map((g, i) => ({
+    n: i + 1,
+    name: g.name,
+    episodes: [...g.episodes]
+      .sort((a, b) => a.order - b.order)
+      .map((e, j) => ({
+        n: j + 1,
+        name: e.name || `Episode ${j + 1}`,
+        airDate: e.air_date || undefined,
+        runtime: e.runtime ?? undefined,
+        tmdb: { s: e.season_number, e: e.episode_number },
+      })),
+  }));
+}
+
+/** Seasons from a matching episode group plus TMDB's specials, or undefined to use TMDB's seasons */
+async function fetchGroupedSeasons(s: TmdbShow): Promise<SeasonInfo[] | undefined> {
+  const groupId = pickSeasonsGroup(s.seasons ?? [], s.episode_groups?.results ?? []);
+  if (!groupId) return undefined;
+  const split = seasonsFromGroup(await getJson<TmdbGroupDetail>(`/tv/episode_group/${groupId}`));
+  if (!split) return undefined;
+  const hasSpecials = (s.seasons ?? []).some((x) => x.season_number === 0);
+  return [...(hasSpecials ? await fetchSeasons(s.id, [0]) : []), ...split];
+}
+
 /** Build a full MediaItem (without status/rating — the store sets those) */
 export async function fetchFullItem(type: MediaType, tmdbId: number): Promise<Omit<MediaItem, 'status' | 'rating' | 'note' | 'addedAt'>> {
   if (type === 'movie') {
@@ -159,9 +223,9 @@ export async function fetchFullItem(type: MediaType, tmdbId: number): Promise<Om
       runtime: m.runtime ?? undefined,
     };
   }
-  const s = await getJson<TmdbShow>(`/tv/${tmdbId}`);
-  const seasonNumbers = (s.seasons ?? []).map((x) => x.season_number);
-  const seasons = await fetchSeasons(s.id, seasonNumbers);
+  const s = await getJson<TmdbShow>(`/tv/${tmdbId}`, { append_to_response: 'episode_groups' });
+  const seasons =
+    (await fetchGroupedSeasons(s)) ?? (await fetchSeasons(s.id, (s.seasons ?? []).map((x) => x.season_number)));
   return {
     id: `tv-${s.id}`,
     tmdbId: s.id,
@@ -176,6 +240,24 @@ export async function fetchFullItem(type: MediaType, tmdbId: number): Promise<Om
     seasons,
     watched: {},
     airing: airingOf(s),
+  };
+}
+
+export interface EpisodeDetails {
+  overview: string;
+  stillPath?: string;
+  voteAverage?: number;
+}
+
+/** One episode's extra details, fetched on demand and never stored */
+export async function fetchEpisode(tvId: number, season: number, episode: number): Promise<EpisodeDetails> {
+  const e = await getJson<{ overview?: string; still_path?: string | null; vote_average?: number }>(
+    `/tv/${tvId}/season/${season}/episode/${episode}`,
+  );
+  return {
+    overview: e.overview ?? '',
+    stillPath: e.still_path ?? undefined,
+    voteAverage: e.vote_average || undefined,
   };
 }
 

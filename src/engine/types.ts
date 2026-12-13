@@ -32,6 +32,8 @@ export interface EpisodeInfo {
   name: string;
   airDate?: string;
   runtime?: number; // minutes
+  /** where TMDB itself files it, when a seasons episode group renumbered it */
+  tmdb?: { s: number; e: number };
 }
 
 export interface SeasonInfo {
@@ -120,6 +122,11 @@ export function totalCount(item: MediaItem): number {
 export function progressOf(item: MediaItem): number {
   const total = totalCount(item);
   return total === 0 ? 0 : watchedCount(item) / total;
+}
+
+/** `today` is the local date as YYYY-MM-DD; an episode with no date hasn't aired (TMDB leaves future ones blank) */
+export function hasAired(ep: EpisodeInfo, today: string): boolean {
+  return !!ep.airDate && ep.airDate <= today;
 }
 
 /** Next unwatched episode in airing order, or null when caught up */

@@ -6,7 +6,7 @@ import { requireSession } from './_lib/session.js';
 
 const BASE = 'https://api.themoviedb.org/3';
 // Only the endpoints Afterglow calls, so this can't be used as a general TMDB relay
-const ALLOWED = /^\/(search\/multi|movie\/\d+|tv\/\d+(\/season\/\d+)?)$/;
+const ALLOWED = /^\/(search\/multi|movie\/\d+|tv\/\d+(\/season\/\d+(\/episode\/\d+)?)?|tv\/episode_group\/[0-9a-f]{24})$/;
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });

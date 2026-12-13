@@ -40,6 +40,29 @@ function matchesKind(item: MediaItem, kind: KindFilter): boolean {
 const DEFAULT_KIND: KindFilter = 'all';
 const DEFAULT_STATUS: StatusFilter = 'watching';
 
+const KIND_KEY = 'afterglow.library.kind';
+const STATUS_KEY = 'afterglow.library.status';
+
+function useSavedFilter<T extends string>(key: string, fallback: T, allowed: readonly { id: T }[]) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      return allowed.some((o) => o.id === saved) ? (saved as T) : fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  const set = (next: T) => {
+    setValue(next);
+    try {
+      localStorage.setItem(key, next);
+    } catch {
+      // Private mode or full storage: the filter still works, it just won't be remembered.
+    }
+  };
+  return [value, set] as const;
+}
+
 const matchesStatus = (item: MediaItem, status: StatusFilter) => status === 'all' || item.status === status;
 
 function FilterOption({
@@ -192,8 +215,8 @@ export function LibraryScreen({
   onOpenItem, onGoSearch,
 }: { onOpenItem: (id: string) => void; onGoSearch: () => void }) {
   const { items, posterUrls } = useStore();
-  const [kind, setKind] = useState<KindFilter>(DEFAULT_KIND);
-  const [status, setStatus] = useState<StatusFilter>(DEFAULT_STATUS);
+  const [kind, setKind] = useSavedFilter(KIND_KEY, DEFAULT_KIND, KINDS);
+  const [status, setStatus] = useSavedFilter(STATUS_KEY, DEFAULT_STATUS, STATUSES);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtered = kind !== DEFAULT_KIND || status !== DEFAULT_STATUS;
   const allItems = useMemo(() => Object.values(items), [items]);
@@ -253,7 +276,7 @@ export function LibraryScreen({
           <Clapperboard size={40} className="text-dim" />
           <p className="mt-4 text-lg font-semibold">Nothing here yet</p>
           <p className="mt-1 max-w-60 text-sm text-dim">
-            Add your first show or movie and start checking in.
+            Add your first show or movie and start tracking what you watch.
           </p>
           <button
             onClick={onGoSearch}

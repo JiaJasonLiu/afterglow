@@ -44,10 +44,13 @@ assert.deepEqual(await res.json(), { ok: true });
 process.env.TMDB_API_KEY = 'eyJtoken';
 await call('path=/tv/42/season/3');
 assert.equal(new URL(lastUrl).searchParams.get('api_key'), null);
+assert.equal((await call('path=/tv/42/season/3/episode/7')).status, 200);
+assert.equal(new URL(lastUrl).pathname, '/3/tv/42/season/3/episode/7');
 assert.deepEqual(lastInit?.headers, { Authorization: 'Bearer eyJtoken' });
+assert.equal((await call('path=/tv/episode_group/6ac230bc8528f5c94746ac93')).status, 200);
 
 // only the endpoints the app uses
-for (const bad of ['/account', '/movie/1/../../account', '/tv/abc', '', '/person/1']) {
+for (const bad of ['/account', '/movie/1/../../account', '/tv/abc', '', '/person/1', '/tv/1/episode/2', '/tv/1/season/1/episode/x', '/tv/episode_group/../account', '/tv/episode_group/xyz']) {
   assert.equal((await call(`path=${encodeURIComponent(bad)}`)).status, 400, bad);
 }
 

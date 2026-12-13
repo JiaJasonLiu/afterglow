@@ -4,7 +4,7 @@ import { useStore } from '../hooks/useStore.ts';
 import { fetchFullItem, IMG, type SearchResult } from '../engine/tmdb.ts';
 import { addItem, hasItem } from '../engine/store.ts';
 import type { MediaItem } from '../engine/types.ts';
-import { Poster } from './ui.tsx';
+import { Poster, Skeleton } from './ui.tsx';
 import { SeasonBlock } from './DetailScreen.tsx';
 
 type FullItem = Awaited<ReturnType<typeof fetchFullItem>>;
@@ -31,6 +31,8 @@ export function PreviewScreen({
   const inLibrary = Boolean(items[id]);
   const [full, setFull] = useState<FullItem | null>(null);
   const [error, setError] = useState('');
+  const [backdropLoaded, setBackdropLoaded] = useState(false);
+  const loading = !full && !error;
 
   useEffect(() => {
     let live = true;
@@ -55,10 +57,25 @@ export function PreviewScreen({
   return (
     <div className="pb-28">
       <div className="relative h-52 w-full overflow-hidden">
-        {full?.backdropPath ? (
-          <img src={IMG(full.backdropPath, 'w780')} alt="" className="h-full w-full object-cover opacity-60" />
+        {/* the search results already loaded this poster, so it shows at once while the backdrop loads */}
+        {result.posterPath && !backdropLoaded ? (
+          <img
+            src={IMG(result.posterPath)}
+            alt=""
+            className={`absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-xl ${loading ? 'motion-safe:animate-pulse' : ''}`}
+          />
         ) : (
-          <div className="h-full w-full" style={{ background: 'radial-gradient(circle at 30% 20%, #FFB45433, transparent 70%)' }} />
+          !full?.backdropPath && (
+            <div className="h-full w-full" style={{ background: 'radial-gradient(circle at 30% 20%, #FFB45433, transparent 70%)' }} />
+          )
+        )}
+        {full?.backdropPath && (
+          <img
+            src={IMG(full.backdropPath, 'w780')}
+            alt=""
+            onLoad={() => setBackdropLoaded(true)}
+            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${backdropLoaded ? 'opacity-60' : 'opacity-0'}`}
+          />
         )}
         <div className="absolute inset-0 bg-linear-to-t from-ink via-ink/40 to-transparent" />
         <button
@@ -93,6 +110,20 @@ export function PreviewScreen({
         </button>
 
         {error && <p className="text-sm text-rose">{error}</p>}
+
+        {loading && (
+          <div role="status" aria-label="Loading details" className="flex flex-col gap-5">
+            <Skeleton className="mx-1 h-3 w-2/5 rounded-full" />
+            {result.type === 'tv' && (
+              <div className="flex flex-col gap-2.5">
+                <Skeleton className="mx-1 h-3 w-20 rounded-full" />
+                {[0, 1, 2].map((i) => (
+                  <Skeleton key={i} className="h-[66px] rounded-2xl" />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {full && (
           <p className="px-1 font-mono text-[11px] text-dim">

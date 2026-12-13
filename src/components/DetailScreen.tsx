@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronLeft, Play, RefreshCw, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { CalendarClock, Check, ChevronDown, ChevronLeft, Play, RefreshCw, Trash2, X } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
 import {
   checkInNext,
@@ -19,6 +19,7 @@ import {
   earlierUnwatched,
   emotionById,
   epKey,
+  hasAired,
   nextEpisode,
   progressOf,
   totalCount,
@@ -28,10 +29,30 @@ import {
   type MediaItem,
   type WatchStatus,
 } from '../engine/types.ts';
-import { IMG } from '../engine/tmdb.ts';
-import { EmotionPicker, EmotionPopSheet, Poster, ProgressBar, StarRating, STATUS_LABEL } from './ui.tsx';
+import { fetchEpisode, IMG, type EpisodeDetails } from '../engine/tmdb.ts';
+import { localToday } from '../engine/schedule.ts';
+import { EmotionPicker, EmotionPopSheet, Poster, ProgressBar, Sheet, Skeleton, StarRating, STATUS_LABEL } from './ui.tsx';
 
 const STATUS_ORDER: WatchStatus[] = ['watching', 'plan', 'completed', 'dropped'];
+
+function airLabel(airDate: string | undefined, today: string): string {
+  if (!airDate) return 'TBA';
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  if (airDate === localToday(tomorrow)) return 'Tomorrow';
+  const [y, m, d] = airDate.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'short', day: 'numeric', month: 'short', year: y === +today.slice(0, 4) ? undefined : 'numeric',
+  });
+}
+
+function seasonSummary(done: number, total: number, toAir: number): string {
+  const upcoming = toAir > 0 ? ` · ${toAir} to air` : '';
+  if (done > 0) return `${done}/${total} watched${upcoming}`;
+  if (toAir === 0) return `${total} episode${total === 1 ? '' : 's'}`;
+  if (toAir === total) return `${toAir} to air`;
+  return `${total - toAir} aired${upcoming}`;
+}
 
 export function SeasonBlock({
   item, seasonN, beforeChange,
@@ -41,11 +62,14 @@ export function SeasonBlock({
   const [pendingEmotion, setPendingEmotion] = useState<{ ep: number; name: string } | null>(null);
   // ep set = ticking one episode; unset = ticking the whole season
   const [catchUp, setCatchUp] = useState<{ ep?: EpisodeInfo; earlier: { season: number; ep: EpisodeInfo }[] } | null>(null);
+  const [viewing, setViewing] = useState<EpisodeInfo | null>(null);
   if (!season) return null;
 
   const w = item.watched ?? {};
   const done = season.episodes.filter((ep) => w[epKey(season.n, ep.n)]).length;
   const allDone = done === season.episodes.length && season.episodes.length > 0;
+  const today = localToday();
+  const toAir = season.episodes.filter((ep) => !hasAired(ep, today)).length;
 
   const markEpisode = (ep: EpisodeInfo, earlier: { season: number; ep: EpisodeInfo }[]) => {
     beforeChange?.();
@@ -59,6 +83,17 @@ export function SeasonBlock({
       ...earlier.map((e) => ({ season: e.season, episode: e.ep.n })),
       ...season.episodes.map((ep) => ({ season: season.n, episode: ep.n })),
     ]);
+  };
+
+  const toggle = (ep: EpisodeInfo) => {
+    if (w[epKey(season.n, ep.n)]) {
+      beforeChange?.();
+      toggleEpisode(item.id, season.n, ep.n);
+      return;
+    }
+    const earlier = earlierUnwatched(item, season.n, ep.n);
+    if (earlier.length > 0) setCatchUp({ ep, earlier });
+    else markEpisode(ep, []);
   };
 
   const resolveCatchUp = (withEarlier: boolean) => {
@@ -75,7 +110,7 @@ export function SeasonBlock({
         <div className="min-w-0 flex-1 text-left">
           <p className="truncate font-semibold">{season.name}</p>
           <p className="font-mono text-[11px] text-dim">
-            {done}/{season.episodes.length} watched
+            {seasonSummary(done, season.episodes.length, toAir)}
           </p>
         </div>
         <button
@@ -104,36 +139,44 @@ export function SeasonBlock({
         <div className="border-t border-line">
           {season.episodes.map((ep) => {
             const checkIn = w[epKey(season.n, ep.n)];
+            const upcoming = !checkIn && !hasAired(ep, today);
             return (
               <div key={ep.n} className="flex items-center gap-3 border-b border-line/50 px-3.5 py-2.5 last:border-b-0">
                 <button
-                  onClick={() => {
-                    if (checkIn) {
-                      beforeChange?.();
-                      toggleEpisode(item.id, season.n, ep.n);
-                      return;
-                    }
-                    const earlier = earlierUnwatched(item, season.n, ep.n);
-                    if (earlier.length > 0) setCatchUp({ ep, earlier });
-                    else markEpisode(ep, []);
-                  }}
+                  onClick={() => toggle(ep)}
                   aria-label={checkIn ? 'Unmark episode' : 'Mark episode watched'}
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-transform active:scale-90 ${
-                    checkIn ? 'glow-gradient border-transparent text-ink' : 'border-line text-dim'
+                    checkIn ? 'glow-gradient border-transparent text-ink' : `border-line text-dim ${upcoming ? 'border-dashed opacity-50' : ''}`
                   }`}
                 >
                   <Check size={14} />
                 </button>
-                <div className="min-w-0 flex-1">
-                  <p className={`truncate text-sm ${checkIn ? 'text-dim' : ''}`}>
+                <button onClick={() => setViewing(ep)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+                  <p className={`min-w-0 flex-1 truncate text-sm ${checkIn || upcoming ? 'text-dim' : ''}`}>
                     <span className="font-mono text-[11px] text-dim">E{ep.n}</span> {ep.name}
                   </p>
-                </div>
-                {checkIn?.emotion && <span className="text-base">{emotionById(checkIn.emotion).emoji}</span>}
+                  {upcoming && (
+                    <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] text-dim">
+                      <CalendarClock size={12} />
+                      {airLabel(ep.airDate, today)}
+                    </span>
+                  )}
+                  {checkIn?.emotion && <span className="text-base">{emotionById(checkIn.emotion).emoji}</span>}
+                </button>
               </div>
             );
           })}
         </div>
+      )}
+
+      {viewing && (
+        <EpisodeSheet
+          item={item}
+          seasonN={season.n}
+          ep={viewing}
+          onToggle={() => toggle(viewing)}
+          onClose={() => setViewing(null)}
+        />
       )}
 
       {catchUp && (
@@ -160,6 +203,103 @@ export function SeasonBlock({
   );
 }
 
+function EpisodeSheet({
+  item, seasonN, ep, onToggle, onClose,
+}: {
+  item: MediaItem;
+  seasonN: number;
+  ep: EpisodeInfo;
+  onToggle: () => void;
+  onClose: () => void;
+}) {
+  const [details, setDetails] = useState<EpisodeDetails | null>(null);
+  const [error, setError] = useState('');
+  const [stillLoaded, setStillLoaded] = useState(false);
+  const checkIn = item.watched?.[epKey(seasonN, ep.n)];
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchEpisode(item.tmdbId, ep.tmdb?.s ?? seasonN, ep.tmdb?.e ?? ep.n)
+      .then((d) => !cancelled && setDetails(d))
+      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : 'Couldn’t load this episode'));
+    return () => { cancelled = true; };
+  }, [item.tmdbId, seasonN, ep.n, ep.tmdb?.s, ep.tmdb?.e]);
+
+  const meta = [
+    ep.airDate && new Date(`${ep.airDate}T00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }),
+    ep.runtime && `${ep.runtime} min`,
+    details?.voteAverage && `★ ${details.voteAverage.toFixed(1)}`,
+  ].filter(Boolean).join(' · ');
+
+  return (
+    <Sheet
+      label={`S${seasonN}E${ep.n} ${ep.name}`}
+      onClose={onClose}
+      tall
+      className="flex flex-col overflow-hidden rounded-t-3xl border border-b-0 border-line bg-panel shadow-2xl"
+    >
+      <div className="relative aspect-video w-full shrink-0 overflow-hidden bg-panel-2">
+        {/* same URL as the detail header, so it's already cached and shows instantly while the still loads */}
+        {item.backdropPath ? (
+          <img src={IMG(item.backdropPath, 'w780')} alt="" className="absolute inset-0 h-full w-full scale-105 object-cover opacity-50 blur-sm" />
+        ) : (
+          !stillLoaded && <div className="absolute inset-0 motion-safe:animate-pulse bg-line/40" />
+        )}
+        {details?.stillPath && (
+          <img
+            src={IMG(details.stillPath, 'w780')}
+            alt=""
+            onLoad={() => setStillLoaded(true)}
+            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${stillLoaded ? 'opacity-100' : 'opacity-0'}`}
+          />
+        )}
+        <div className="absolute inset-0 bg-linear-to-t from-panel via-transparent to-transparent" />
+        <button
+          onClick={onClose}
+          aria-label="Close"
+          className="absolute top-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-ink/60 backdrop-blur-sm"
+        >
+          <X size={18} />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto overscroll-contain px-5 pb-4">
+        <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">
+          {item.title} · S{seasonN}E{ep.n}
+        </p>
+        <h2 className="mt-1 text-xl leading-tight font-bold">{ep.name}</h2>
+        {meta && <p className="mt-1 font-mono text-[11px] text-dim">{meta}</p>}
+        {checkIn?.emotion && (
+          <p className="mt-3 text-sm text-dim">
+            {emotionById(checkIn.emotion).emoji} {emotionById(checkIn.emotion).label}
+          </p>
+        )}
+        {error || details ? (
+          <p className="mt-4 text-sm leading-relaxed text-dim">{error || details?.overview || 'No synopsis yet.'}</p>
+        ) : (
+          <div role="status" aria-label="Loading synopsis" className="mt-5 flex flex-col gap-2.5">
+            {['w-full', 'w-11/12', 'w-4/5', 'w-3/5'].map((w) => (
+              <Skeleton key={w} className={`h-3 rounded-full ${w}`} />
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="shrink-0 border-t border-line p-4">
+        <button
+          onClick={onToggle}
+          className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 font-bold transition-transform active:scale-[0.98] ${
+            checkIn ? 'border border-line text-dim' : 'glow-gradient text-ink'
+          }`}
+        >
+          <Check size={18} />
+          {checkIn ? `Watched ${new Date(checkIn.at).toLocaleDateString()}` : 'Mark watched'}
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
 function CatchUpSheet({
   target, earlier, justThis, onAnswer, onCancel,
 }: {
@@ -176,25 +316,20 @@ function CatchUpSheet({
     : `S${first.season}E${first.ep.n} – S${last.season}E${last.ep.n}`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/70 backdrop-blur-sm" onClick={onCancel}>
-      <div
-        className="animate-pop-in mx-3 mb-6 w-full max-w-md rounded-3xl border border-line bg-panel p-5 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <p className="text-center text-lg font-semibold">Watched everything before {target}?</p>
-        <p className="mt-1 text-center text-sm text-dim">
-          {earlier.length} earlier episode{earlier.length === 1 ? ' isn’t' : 's aren’t'} checked in ({range}).
-        </p>
-        <div className="mt-4 flex flex-col gap-2">
-          <button onClick={() => onAnswer(true)} className="glow-gradient rounded-xl py-3 font-bold text-ink">
-            Yes, mark {earlier.length === 1 ? 'it' : `all ${earlier.length}`} watched
-          </button>
-          <button onClick={() => onAnswer(false)} className="rounded-xl border border-line py-3 font-semibold text-dim">
-            {justThis}
-          </button>
-        </div>
+    <Sheet label={`Watched everything before ${target}?`} onClose={onCancel} className="rounded-3xl border border-line bg-panel p-5 shadow-2xl">
+      <p className="text-center text-lg font-semibold">Watched everything before {target}?</p>
+      <p className="mt-1 text-center text-sm text-dim">
+        {earlier.length} earlier episode{earlier.length === 1 ? ' isn’t' : 's aren’t'} marked watched ({range}).
+      </p>
+      <div className="mt-4 flex flex-col gap-2">
+        <button onClick={() => onAnswer(true)} className="glow-gradient rounded-xl py-3 font-bold text-ink">
+          Yes, mark {earlier.length === 1 ? 'it' : `all ${earlier.length}`} watched
+        </button>
+        <button onClick={() => onAnswer(false)} className="rounded-xl border border-line py-3 font-semibold text-dim">
+          {justThis}
+        </button>
       </div>
-    </div>
+    </Sheet>
   );
 }
 
@@ -317,7 +452,7 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
               >
                 <Play size={18} fill="currentColor" />
                 <span>
-                  Check in S{next.season}E{next.ep.n}
+                  Mark S{next.season}E{next.ep.n} watched
                 </span>
               </button>
             ) : totalCount(item) > 0 ? (

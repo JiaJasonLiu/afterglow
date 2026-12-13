@@ -26,7 +26,7 @@ export function StatsPanel() {
       <p className="mb-2 font-mono text-[11px] tracking-[0.25em] text-dim uppercase">Your watch life</p>
 
       <div className="grid grid-cols-2 gap-2.5">
-        <BigStat value={String(stats.episodesWatched)} label="episodes checked in" />
+        <BigStat value={String(stats.episodesWatched)} label="episodes watched" />
         <BigStat value={String(stats.moviesWatched)} label="movies watched" />
         <BigStat value={hours >= 48 ? `${days.toFixed(1)}d` : `${hours}h`} label="time watched" />
         <BigStat value={String(stats.showsCompleted)} label="shows completed" />
@@ -58,7 +58,7 @@ export function StatsPanel() {
       <div className="mt-2.5 rounded-2xl border border-line bg-panel p-4">
         <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">How it all felt</p>
         {totalEmotions === 0 ? (
-          <p className="mt-2 text-sm text-dim">React to check-ins and your feelings show up here.</p>
+          <p className="mt-2 text-sm text-dim">React to episodes you watch and your feelings show up here.</p>
         ) : (
           <div className="mt-3 flex flex-col gap-2.5">
             {EMOTIONS.filter((e) => stats.emotionCounts[e.id] > 0)

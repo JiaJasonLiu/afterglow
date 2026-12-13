@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Star } from 'lucide-react';
 import { EMOTIONS, emotionById, type EmotionId, type MediaItem } from '../engine/types.ts';
 import { IMG } from '../engine/tmdb.ts';
@@ -92,6 +92,38 @@ export function EmotionPicker({
   );
 }
 
+// ─── Skeleton: a pulsing placeholder while something loads ──────────────────
+
+export function Skeleton({ className = '' }: { className?: string }) {
+  return <div className={`bg-line/60 motion-safe:animate-pulse ${className}`} />;
+}
+
+// ─── Sheet: a modal <dialog> rising from the bottom ─────────────────────────
+
+export function Sheet({
+  label, onClose, tall = false, className = '', children,
+}: { label: string; onClose: () => void; tall?: boolean; className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current;
+    // StrictMode runs this twice in dev; a second showModal on an open dialog throws
+    if (d && !d.open) d.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-label={label}
+      className={`sheet ${tall ? 'sheet-tall' : 'sheet-card'}`}
+      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      // the panel fills the dialog, so a click landing on the dialog itself is on the backdrop
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className={`animate-pop-in h-full ${className}`}>{children}</div>
+    </dialog>
+  );
+}
+
 // ─── Emotion pop sheet: the afterglow moment after a check-in ───────────────
 
 export function EmotionPopSheet({
@@ -100,42 +132,37 @@ export function EmotionPopSheet({
   const [picked, setPicked] = useState<EmotionId | null>(null);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/70 backdrop-blur-sm" onClick={onSkip}>
-      <div
-        className="animate-pop-in mx-3 mb-6 w-full max-w-md rounded-3xl border border-line bg-panel p-5 pb-6 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <p className="text-center text-xs font-semibold tracking-[0.2em] text-dim uppercase">Checked in</p>
-        <p className="mt-1 text-center text-lg font-semibold">{title}</p>
-        <p className="glow-text mt-4 text-center text-sm font-semibold">How did it feel?</p>
-        <div className="mt-3 flex justify-center gap-2">
-          {EMOTIONS.map((e) => (
-            <button
-              key={e.id}
-              aria-label={e.label}
-              onClick={() => {
-                setPicked(e.id);
-                setTimeout(() => onPick(e.id), 260);
-              }}
-              className={`flex h-12 w-12 items-center justify-center rounded-2xl border text-2xl transition-transform active:scale-90 ${
-                picked === e.id ? 'animate-glow-pulse scale-110 border-transparent' : 'border-line bg-panel-2'
-              }`}
-              style={picked === e.id ? { background: e.color } : undefined}
-            >
-              {e.emoji}
-            </button>
-          ))}
-        </div>
-        {picked && (
-          <p className="mt-3 text-center text-sm text-dim">{emotionById(picked).label}</p>
-        )}
-        {!picked && (
-          <button onClick={onSkip} className="mt-4 w-full text-center text-sm text-dim">
-            Skip
+    <Sheet label={`How did ${title} feel?`} onClose={onSkip} className="rounded-3xl border border-line bg-panel p-5 pb-6 shadow-2xl">
+      <p className="text-center text-xs font-semibold tracking-[0.2em] text-dim uppercase">Watched</p>
+      <p className="mt-1 text-center text-lg font-semibold">{title}</p>
+      <p className="glow-text mt-4 text-center text-sm font-semibold">How did it feel?</p>
+      <div className="mt-3 flex justify-center gap-2">
+        {EMOTIONS.map((e) => (
+          <button
+            key={e.id}
+            aria-label={e.label}
+            onClick={() => {
+              setPicked(e.id);
+              setTimeout(() => onPick(e.id), 260);
+            }}
+            className={`flex h-12 w-12 items-center justify-center rounded-2xl border text-2xl transition-transform active:scale-90 ${
+              picked === e.id ? 'animate-glow-pulse scale-110 border-transparent' : 'border-line bg-panel-2'
+            }`}
+            style={picked === e.id ? { background: e.color } : undefined}
+          >
+            {e.emoji}
           </button>
-        )}
+        ))}
       </div>
-    </div>
+      {picked && (
+        <p className="mt-3 text-center text-sm text-dim">{emotionById(picked).label}</p>
+      )}
+      {!picked && (
+        <button onClick={onSkip} className="mt-4 w-full text-center text-sm text-dim">
+          Skip
+        </button>
+      )}
+    </Sheet>
   );
 }
 

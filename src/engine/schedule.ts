@@ -34,6 +34,15 @@ function storedNext(item: MediaItem, today: string): NextAiring | undefined {
   return undefined;
 }
 
+/** TMDB numbers the next episode its own way; a show split by an episode group numbers it ours */
+function inOurNumbering(item: MediaItem, next: NextAiring): NextAiring {
+  for (const s of item.seasons ?? []) {
+    const ep = s.episodes.find((e) => e.tmdb?.s === next.season && e.tmdb.e === next.episode);
+    if (ep) return { ...next, season: s.n, episode: ep.n };
+  }
+  return next;
+}
+
 /** `today` is the local date as YYYY-MM-DD */
 export function buildSchedule(items: MediaItem[], today: string): Schedule {
   const out: Schedule = { today: [], tomorrow: [], thisWeek: [], later: [], noDate: [] };
@@ -41,7 +50,8 @@ export function buildSchedule(items: MediaItem[], today: string): Schedule {
     if (item.type !== 'tv' || item.status === 'dropped') continue;
     if (item.airing && ENDED.has(item.airing.status)) continue;
 
-    const next = item.airing ? item.airing.next : storedNext(item, today);
+    const airing = item.airing?.next && inOurNumbering(item, item.airing.next);
+    const next = item.airing ? airing : storedNext(item, today);
     const daysAway = next ? daysBetween(today, next.airDate) : -1;
     if (!next || daysAway < 0) {
       if (item.airing) out.noDate.push(item);

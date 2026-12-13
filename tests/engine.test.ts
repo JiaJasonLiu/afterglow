@@ -1,7 +1,7 @@
 // Headless engine tests — pure logic, no DOM, no IndexedDB.
 import assert from 'node:assert/strict';
 import {
-  earlierUnwatched, epKey, nextEpisode, progressOf, totalCount, watchedCount, minutesWatched,
+  earlierUnwatched, epKey, hasAired, nextEpisode, progressOf, totalCount, watchedCount, minutesWatched,
   type MediaItem,
 } from '../src/engine/types.ts';
 import { computeStats } from '../src/engine/stats.ts';
@@ -19,6 +19,12 @@ const show = (over: Partial<MediaItem> = {}): MediaItem => ({
   watched: {},
   ...over,
 });
+
+// aired = dated today or earlier; undated counts as not aired yet
+assert.equal(hasAired({ n: 1, name: 'a', airDate: '2026-12-12' }, '2026-12-13'), true);
+assert.equal(hasAired({ n: 1, name: 'a', airDate: '2026-12-13' }, '2026-12-13'), true);
+assert.equal(hasAired({ n: 1, name: 'a', airDate: '2026-12-14' }, '2026-12-13'), false);
+assert.equal(hasAired({ n: 1, name: 'a' }, '2026-12-13'), false);
 
 // specials excluded from progress
 assert.equal(totalCount(show()), 4);
@@ -116,6 +122,39 @@ const { item: same, newEpisodes: zero } = mergeRefresh(old, { ...fresh, seasons:
 assert.equal(zero, 0);
 assert.equal(same.status, 'completed');
 
+// a seasons episode group renumbers episodes: progress follows each episode to its new place
+const checkIn = (at: number) => ({ at });
+const eps = (count: number, from = 1, tmdbSeason?: number) =>
+  Array.from({ length: count }, (_, i) => ({
+    n: i + 1, name: `Ep ${from + i}`, ...(tmdbSeason ? { tmdb: { s: tmdbSeason, e: from + i } } : {}),
+  }));
+const lumpedShow = show({
+  seasons: [
+    { n: 0, name: 'Specials', episodes: [{ n: 1, name: 'OVA' }] },
+    { n: 1, name: 'Season 1', episodes: eps(37) },
+  ],
+  watched: { s0e1: checkIn(1), s1e1: checkIn(2), s1e25: checkIn(3), s1e26: checkIn(4), s1e30: checkIn(5), s9e9: checkIn(6) },
+});
+const splitSeasons = [
+  { n: 0, name: 'Specials', episodes: [{ n: 1, name: 'OVA' }] },
+  { n: 1, name: 'Season 1', episodes: eps(25, 1, 1) },
+  { n: 2, name: 'Season 2', episodes: eps(12, 26, 1) },
+];
+const { item: split, newEpisodes: noneNew } = mergeRefresh(lumpedShow, { ...lumpedShow, seasons: splitSeasons });
+assert.deepEqual(split.watched, {
+  s0e1: checkIn(1), s1e1: checkIn(2), s1e25: checkIn(3), s2e1: checkIn(4), s2e5: checkIn(5),
+  s9e9: checkIn(6), // not an episode either side: kept as it was
+});
+assert.equal(noneNew, 0);
+assert.equal(watchedCount(split), 4); // specials not counted
+
+// and back again if TMDB drops the group
+const { item: unsplit } = mergeRefresh(split, { ...lumpedShow, seasons: lumpedShow.seasons });
+assert.deepEqual(unsplit.watched, lumpedShow.watched);
+
+// refreshing an already-split show changes nothing
+assert.deepEqual(mergeRefresh(split, { ...lumpedShow, seasons: splitSeasons }).item.watched, split.watched);
+
 console.log('✓ mergeRefresh tests passed');
 
 // ─── buildSchedule: next airings grouped by how soon ─────────────────────────
@@ -155,4 +194,57 @@ const fallback = buildSchedule([unchecked], today);
 assert.equal(fallback.thisWeek[0].episode, 2);
 assert.equal(fallback.thisWeek[0].name, 'Soon');
 
+// a show split by an episode group: TMDB's S1E35 is our S2E10
+const splitAiring = airingShow(11, {
+  seasons: [
+    { n: 1, name: 'Season 1', episodes: [{ n: 1, name: 'A', tmdb: { s: 1, e: 1 } }] },
+    { n: 2, name: 'Season 2', episodes: Array.from({ length: 12 }, (_, i) => ({ n: i + 1, name: `B${i}`, tmdb: { s: 1, e: 26 + i } })) },
+  ],
+  airing: { status: 'Returning Series', next: { season: 1, episode: 35, name: 'Episode 35', airDate: today } },
+});
+const splitEntry = buildSchedule([splitAiring], today).today[0];
+assert.deepEqual([splitEntry.season, splitEntry.episode, splitEntry.name], [2, 10, 'Episode 35']);
+
 console.log('✓ buildSchedule tests passed');
+
+// ─── Episode groups: split anime TMDB lumps into one season ─────────────────
+{
+  const { pickSeasonsGroup, seasonsFromGroup } = await import('../src/engine/tmdb.ts');
+  const ep = (s: number, e: number, order: number) =>
+    ({ season_number: s, episode_number: e, order, name: `Ep ${e}`, air_date: `2026-01-${String(e).padStart(2, '0')}`, runtime: 24 });
+  const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+  // Blue Box: TMDB has one 37-episode season; a "Seasons" group splits it 25 + 12
+  const lumped = [{ season_number: 1, episode_count: 37 }];
+  const groups = [
+    { id: 'bluray', name: 'Blu-ray (ja-JP)', group_count: 6, episode_count: 25 },
+    { id: 'cours', name: 'Cours (Path)', group_count: 3, episode_count: 37 },
+    { id: 'seasons', name: 'Seasons', group_count: 2, episode_count: 37 },
+  ];
+  assert.equal(pickSeasonsGroup(lumped, groups), 'seasons');
+  // specials don't count towards the total the group must cover
+  assert.equal(pickSeasonsGroup([{ season_number: 0, episode_count: 4 }, ...lumped], groups), 'seasons');
+
+  // a group that misses episodes, or doesn't split further than TMDB already does, is ignored
+  assert.equal(pickSeasonsGroup(lumped, [{ id: 'x', name: 'Seasons', group_count: 2, episode_count: 30 }]), undefined);
+  const twoSeasons = [{ season_number: 1, episode_count: 10 }, { season_number: 2, episode_count: 10 }];
+  assert.equal(pickSeasonsGroup(twoSeasons, [{ id: 'x', name: 'Seasons', group_count: 2, episode_count: 20 }]), undefined);
+  assert.equal(pickSeasonsGroup(lumped, []), undefined);
+
+  // the group's own order wins, numbering restarts per season, and each episode keeps its TMDB position
+  const split = seasonsFromGroup({
+    groups: [
+      { name: 'Season 2', order: 1, episodes: range(26, 37).reverse().map((e) => ep(1, e, e - 26)) },
+      { name: 'Season 1', order: 0, episodes: range(1, 25).map((e) => ep(1, e, e - 1)) },
+    ],
+  });
+  assert.ok(split);
+  assert.deepEqual(split.map((s) => [s.n, s.name, s.episodes.length]), [[1, 'Season 1', 25], [2, 'Season 2', 12]]);
+  assert.deepEqual(split[1].episodes[0], { n: 1, name: 'Ep 26', airDate: '2026-01-26', runtime: 24, tmdb: { s: 1, e: 26 } });
+  assert.deepEqual(split[1].episodes[11].tmdb, { s: 1, e: 37 });
+
+  // sub-groups that aren't plain "Season N" (cours, arcs, volumes) are not seasons
+  assert.equal(seasonsFromGroup({ groups: [{ name: 'Cour 1', order: 0, episodes: [ep(1, 1, 0)] }] }), undefined);
+
+  console.log('✓ episode group tests passed');
+}
