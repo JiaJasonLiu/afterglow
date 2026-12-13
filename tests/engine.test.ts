@@ -280,3 +280,85 @@ console.log('✓ buildSchedule tests passed');
 
   console.log('✓ episode group tests passed');
 }
+
+// ─── Show fetching: request rounds, group fallback, episode details cache ────
+import { fetchEpisodeDetails, fetchFullItem, fetchSeasonDetails } from '../src/engine/tmdb.ts';
+{
+  type Show = { seasons: number[]; group?: 'ok' | 'fails' };
+  const requests: string[] = [];
+  let shows: Record<number, Show> = {};
+  let releaseGroup: () => void = () => {};
+  const seasonJson = (n: number) => ({
+    season_number: n,
+    name: n === 0 ? 'Specials' : `Season ${n}`,
+    episodes: [1, 2, 3, 4].map((e) => ({ episode_number: e, name: `E${e}`, overview: `S${n}E${e} synopsis`, still_path: `/s${n}e${e}.jpg` })),
+  });
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const q = new URL(String(input), 'http://app').searchParams;
+    const path = q.get('path')!;
+    const append = q.get('append_to_response');
+    requests.push(append ? `${path}?${append}` : path);
+    const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+    const id = Number(path.match(/^\/tv\/(\d+)/)?.[1]);
+    if (path.startsWith('/tv/episode_group/')) {
+      await new Promise<void>((r) => (releaseGroup = r));
+      if (shows[1]?.group === 'fails') return new Response('{}', { status: 500 });
+      return ok({ groups: [
+        { name: 'Season 1', order: 1, episodes: [1, 2].map((e, i) => ({ season_number: 1, episode_number: e, order: i, name: `E${e}` })) },
+        { name: 'Season 2', order: 2, episodes: [3, 4].map((e, i) => ({ season_number: 1, episode_number: e, order: i, name: `E${e}` })) },
+      ] });
+    }
+    const seasonPath = path.match(/\/season\/(\d+)$/);
+    if (seasonPath) return ok(seasonJson(Number(seasonPath[1])));
+    if (append?.startsWith('season/')) {
+      return ok(Object.fromEntries(append.split(',').map((k) => [k, seasonJson(Number(k.slice(7)))])));
+    }
+    const show = shows[id];
+    return ok({
+      id, name: 'Show',
+      seasons: show.seasons.map((n) => ({ season_number: n, name: `Season ${n}`, episode_count: 4 })),
+      episode_groups: { results: show.group ? [{ id: 'a'.repeat(24), name: 'Seasons', group_count: 2, episode_count: 4 }] : [] },
+    });
+  }) as typeof fetch;
+
+  // 25 seasons: the show, then two appended season requests, never one request per season
+  shows = { 2: { seasons: Array.from({ length: 25 }, (_, i) => i) } };
+  const big = await fetchFullItem('tv', 2);
+  assert.deepEqual(big.seasons!.map((s) => s.n), Array.from({ length: 25 }, (_, i) => i));
+  assert.equal(requests.length, 3);
+  assert.equal(requests.filter((r) => r.startsWith('/tv/2?season/')).length, 2);
+  assert.ok(requests.every((r) => !r.includes('/season/')));
+
+  // A split group: TMDB's seasons are requested while the group is still loading, then specials + the split are used
+  requests.length = 0;
+  shows = { 1: { seasons: [0, 1], group: 'ok' } };
+  const pending = fetchFullItem('tv', 1);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(requests.includes('/tv/1?season/0,season/1'), 'seasons requested before the group answered');
+  releaseGroup();
+  const split = await pending;
+  assert.deepEqual(split.seasons!.map((s) => `${s.n}:${s.episodes.length}`), ['0:4', '1:2', '2:2']);
+  assert.deepEqual(split.seasons![2].episodes[0].tmdb, { s: 1, e: 3 });
+
+  // Episode details come from the seasons already fetched: no more requests
+  requests.length = 0;
+  assert.equal((await fetchEpisodeDetails(1, 1, 3)).overview, 'S1E3 synopsis');
+  assert.equal((await fetchEpisodeDetails(1, 1, 3)).stillPath, '/s1e3.jpg');
+  assert.equal((await fetchEpisodeDetails(1, 1, 99)).overview, '');
+  assert.equal(requests.length, 0);
+
+  // A failed group falls back to TMDB's own seasons instead of failing the whole show
+  shows = { 1: { seasons: [0, 1], group: 'fails' } };
+  const fallback = fetchFullItem('tv', 1);
+  await new Promise((r) => setTimeout(r, 10));
+  releaseGroup();
+  assert.deepEqual((await fallback).seasons!.map((s) => `${s.n}:${s.episodes.length}`), ['0:4', '1:4']);
+
+  // An uncached season is fetched once, however many callers ask
+  requests.length = 0;
+  await Promise.all([fetchSeasonDetails(7, 3), fetchSeasonDetails(7, 3)]);
+  await fetchEpisodeDetails(7, 3, 1);
+  assert.deepEqual(requests, ['/tv/7/season/3']);
+
+  console.log('✓ show fetching tests passed');
+}

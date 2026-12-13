@@ -29,7 +29,7 @@ import {
   type MediaItem,
   type WatchStatus,
 } from '../engine/types.ts';
-import { fetchEpisode, IMG, type EpisodeDetails } from '../engine/tmdb.ts';
+import { fetchEpisodeDetails, fetchSeasonDetails, IMG, type EpisodeDetails } from '../engine/tmdb.ts';
 import { localToday } from '../engine/schedule.ts';
 import { EmotionPicker, EmotionPopSheet, Poster, ProgressBar, Sheet, Skeleton, StarRating, STATUS_LABEL } from './ui.tsx';
 
@@ -63,6 +63,15 @@ export function SeasonBlock({
   // ep set = ticking one episode; unset = ticking the whole season
   const [catchUp, setCatchUp] = useState<{ ep?: EpisodeInfo; earlier: { season: number; ep: EpisodeInfo }[] } | null>(null);
   const [viewing, setViewing] = useState<EpisodeInfo | null>(null);
+
+  // Warm the episode sheet: one request per TMDB season, kept for the session
+  useEffect(() => {
+    if (!open || !season) return;
+    for (const s of new Set(season.episodes.map((ep) => ep.tmdb?.s ?? season.n))) {
+      fetchSeasonDetails(item.tmdbId, s).catch(() => {});
+    }
+  }, [open, season, item.tmdbId]);
+
   if (!season) return null;
 
   const w = item.watched ?? {};
@@ -219,7 +228,7 @@ function EpisodeSheet({
 
   useEffect(() => {
     let cancelled = false;
-    fetchEpisode(item.tmdbId, ep.tmdb?.s ?? seasonN, ep.tmdb?.e ?? ep.n)
+    fetchEpisodeDetails(item.tmdbId, ep.tmdb?.s ?? seasonN, ep.tmdb?.e ?? ep.n)
       .then((d) => !cancelled && setDetails(d))
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : 'Couldn’t load this episode'));
     return () => { cancelled = true; };
