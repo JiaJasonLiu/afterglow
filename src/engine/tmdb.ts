@@ -161,8 +161,8 @@ export async function fetchEpisodeDetails(tvId: number, season: number, episode:
   return (await fetchSeasonDetails(tvId, season)).get(episode) ?? { overview: '' };
 }
 
-// TMDB appends at most 20 sub-requests to one call
-const APPEND_LIMIT = 20;
+// TMDB allows 20 appends a call; 10 keeps long shows' seasons well under Vercel's 4.5 MB response limit
+const APPEND_LIMIT = 10;
 
 async function fetchSeasons(tvId: number, seasonNumbers: number[]): Promise<SeasonInfo[]> {
   const chunks: number[][] = [];
@@ -235,7 +235,8 @@ export function pickSeasonsGroup(seasons: TmdbSeasonSummary[], groups: TmdbGroup
 export function seasonsFromGroup(detail: TmdbGroupDetail, seasons: TmdbSeasonSummary[]): SeasonInfo[] | undefined {
   // specials are taken from TMDB's own season 0, so their numbering never changes
   const groups = detail.groups.filter((g) => !/^specials$/i.test(g.name.trim())).sort((a, b) => a.order - b.order);
-  if (!groups.every((g) => /^season \d+$/i.test(g.name.trim()))) return undefined;
+  // a subtitle may follow, as in Bleach's "Season 1: The Substitute"
+  if (!groups.every((g) => /^season \d+(\s*[:–—-].*)?$/i.test(g.name.trim()))) return undefined;
   const episodes = groups.flatMap((g) => g.episodes);
   const regular = regularOf(seasons);
   if (groups.length <= regular.count || episodes.length !== regular.episodes) return undefined;

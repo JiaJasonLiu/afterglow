@@ -321,12 +321,13 @@ import { fetchEpisodeDetails, fetchFullItem, fetchSeasonDetails } from '../src/e
     });
   }) as typeof fetch;
 
-  // 25 seasons: the show, then two appended season requests, never one request per season
+  // 25 seasons: the show, then three appended season requests of at most 10, never one request per season
   shows = { 2: { seasons: Array.from({ length: 25 }, (_, i) => i) } };
   const big = await fetchFullItem('tv', 2);
   assert.deepEqual(big.seasons!.map((s) => s.n), Array.from({ length: 25 }, (_, i) => i));
-  assert.equal(requests.length, 3);
-  assert.equal(requests.filter((r) => r.startsWith('/tv/2?season/')).length, 2);
+  assert.equal(requests.length, 4);
+  const batches = requests.filter((r) => r.startsWith('/tv/2?season/'));
+  assert.deepEqual(batches.map((r) => r.split(',').length), [10, 10, 5]);
   assert.ok(requests.every((r) => !r.includes('/season/')));
 
   // A split group: TMDB's seasons are requested while the group is still loading, then specials + the split are used
