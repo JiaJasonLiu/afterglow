@@ -1,7 +1,7 @@
 // ─── TMDB client (pure TS) ───────────────────────────────────────────────────
 // Talks to our own /api/tmdb proxy, which adds the API key server-side.
 
-import type { MediaItem, MediaType, SeasonInfo } from './types.ts';
+import type { AiringInfo, MediaItem, MediaType, SeasonInfo } from './types.ts';
 
 export const IMG = (path: string, size = 'w342') => `https://image.tmdb.org/t/p/${size}${path}`;
 
@@ -79,6 +79,23 @@ interface TmdbShow {
   original_language?: string;
   origin_country?: string[];
   seasons?: { season_number: number; name: string; episode_count: number }[];
+  status?: string;
+  next_episode_to_air?: { season_number: number; episode_number: number; name?: string; air_date?: string } | null;
+}
+
+function airingOf(s: TmdbShow): AiringInfo {
+  const n = s.next_episode_to_air;
+  return {
+    status: s.status ?? '',
+    next: n?.air_date
+      ? { season: n.season_number, episode: n.episode_number, name: n.name || `Episode ${n.episode_number}`, airDate: n.air_date }
+      : undefined,
+  };
+}
+
+/** Just the show's status and next episode: one request, for the schedule */
+export async function fetchAiring(tmdbId: number): Promise<AiringInfo> {
+  return airingOf(await getJson<TmdbShow>(`/tv/${tmdbId}`));
 }
 
 interface TmdbSeason {
@@ -158,6 +175,7 @@ export async function fetchFullItem(type: MediaType, tmdbId: number): Promise<Om
     backdropPath: s.backdrop_path ?? undefined,
     seasons,
     watched: {},
+    airing: airingOf(s),
   };
 }
 

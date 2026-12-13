@@ -1,0 +1,66 @@
+// ─── Upcoming-episode schedule (pure) ────────────────────────────────────────
+
+import type { MediaItem, NextAiring } from './types.ts';
+
+export interface ScheduleEntry extends NextAiring {
+  item: MediaItem;
+  daysAway: number;
+}
+
+export interface Schedule {
+  today: ScheduleEntry[];
+  tomorrow: ScheduleEntry[];
+  thisWeek: ScheduleEntry[];
+  later: ScheduleEntry[];
+  /** still running, but TMDB has no date for the next episode */
+  noDate: MediaItem[];
+}
+
+const ENDED = new Set(['Ended', 'Canceled']);
+
+/** Whole days between two YYYY-MM-DD dates, without time zones getting involved */
+function daysBetween(from: string, to: string): number {
+  const utc = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
+  return Math.round((utc(to) - utc(from)) / 86_400_000);
+}
+
+/** Fallback for shows not checked yet: first stored episode dated today or later */
+function storedNext(item: MediaItem, today: string): NextAiring | undefined {
+  for (const s of item.seasons ?? []) {
+    if (s.n === 0) continue;
+    const ep = s.episodes.find((e) => e.airDate && e.airDate >= today);
+    if (ep) return { season: s.n, episode: ep.n, name: ep.name, airDate: ep.airDate! };
+  }
+  return undefined;
+}
+
+/** `today` is the local date as YYYY-MM-DD */
+export function buildSchedule(items: MediaItem[], today: string): Schedule {
+  const out: Schedule = { today: [], tomorrow: [], thisWeek: [], later: [], noDate: [] };
+  for (const item of items) {
+    if (item.type !== 'tv' || item.status === 'dropped') continue;
+    if (item.airing && ENDED.has(item.airing.status)) continue;
+
+    const next = item.airing ? item.airing.next : storedNext(item, today);
+    const daysAway = next ? daysBetween(today, next.airDate) : -1;
+    if (!next || daysAway < 0) {
+      if (item.airing) out.noDate.push(item);
+      continue;
+    }
+    const entry = { ...next, item, daysAway };
+    if (daysAway === 0) out.today.push(entry);
+    else if (daysAway === 1) out.tomorrow.push(entry);
+    else if (daysAway <= 7) out.thisWeek.push(entry);
+    else out.later.push(entry);
+  }
+  for (const list of [out.today, out.tomorrow, out.thisWeek, out.later]) {
+    list.sort((a, b) => a.daysAway - b.daysAway || a.item.title.localeCompare(b.item.title));
+  }
+  out.noDate.sort((a, b) => a.title.localeCompare(b.title));
+  return out;
+}
+
+export function localToday(now = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}

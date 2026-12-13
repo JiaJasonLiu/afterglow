@@ -21,7 +21,8 @@ First run: grab a free TMDB API key at https://www.themoviedb.org/settings/api a
 - **Episode-level check-ins** — the detail screen always surfaces your next unwatched episode with a one-tap check-in button. Season-level bulk marking and per-episode toggles included. Statuses auto-advance (first check-in → Watching, last episode → Completed).
 - **Stars + emotions** — half-step 5-star ratings, plus an emotion reaction (😍😂😢🤯😐😤) per episode check-in and per title, with a free-form "how I feel about it" note. Emotion tints glow under library cards.
 - **Anime awareness** — titles tagged anime when TMDB marks them Animation + Japanese origin; runtime fallbacks assume 24-min episodes for anime, 40 for live action.
-- **Stats** — episodes/movies/time watched, 14-day activity, emotion distribution, most-binged show.
+- **Schedule** — when the next episode of each show you follow airs (Today / Tomorrow / This week / Later), checked against TMDB each time you open the app. Ended, cancelled and dropped shows are left out.
+- **Stats** (in Settings) — episodes/movies/time watched, 14-day activity, emotion distribution, most-binged show.
 - **Your data stays yours** — everything lives in IndexedDB. JSON export/import for backup and device moves. The only network calls are to TMDB.
 
 ## Architecture
@@ -34,6 +35,7 @@ src/engine/     pure TS, zero React imports
   store.ts      state + actions + IndexedDB persistence — the ONLY mutation surface
   tmdb.ts       API client + poster blob caching
   stats.ts      pure stats derivation
+  schedule.ts   pure upcoming-episode grouping
   db.ts         ~50-line IndexedDB wrapper, no deps
 src/hooks/
   useStore.ts   useSyncExternalStore — the single React↔engine bridge

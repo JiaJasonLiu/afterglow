@@ -46,6 +46,19 @@ export interface CheckIn {
   emotion?: EmotionId;
 }
 
+export interface NextAiring {
+  season: number;
+  episode: number;
+  name: string;
+  airDate: string; // YYYY-MM-DD
+}
+
+export interface AiringInfo {
+  /** TMDB show status, e.g. "Returning Series", "Ended", "Canceled" */
+  status: string;
+  next?: NextAiring;
+}
+
 export interface MediaItem {
   /** internal id: `${type}-${tmdbId}` */
   id: string;
@@ -67,6 +80,7 @@ export interface MediaItem {
   seasons?: SeasonInfo[];
   /** key `s{season}e{episode}` -> check-in */
   watched?: Record<string, CheckIn>;
+  airing?: AiringInfo;
   // movie only
   runtime?: number; // minutes
   watchedAt?: number; // epoch ms, undefined = not watched yet

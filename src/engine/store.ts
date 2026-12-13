@@ -2,7 +2,7 @@
 // Single source of truth. React talks to this exclusively through useStore.
 
 import { idb, STORE_LIBRARY, STORE_META, STORE_POSTERS } from './db.ts';
-import { fetchFullItem, fetchPosterBlob, type SearchResult } from './tmdb.ts';
+import { fetchAiring, fetchFullItem, fetchPosterBlob, type SearchResult } from './tmdb.ts';
 import {
   epKey,
   nextEpisode,
@@ -246,6 +246,7 @@ export function mergeRefresh(
     isAnime: fresh.isAnime,
     seasons: fresh.seasons ?? existing.seasons,
     runtime: fresh.runtime ?? existing.runtime,
+    airing: fresh.airing ?? existing.airing,
   };
   const newEpisodes = Math.max(0, totalCount(item) - before);
   // a completed show with fresh unwatched episodes goes back to Watching
@@ -266,6 +267,31 @@ export async function refreshItem(id: string): Promise<number> {
     cachePoster(id, item.posterPath);
   }
   return newEpisodes;
+}
+
+// ─── Airing check for the schedule ──────────────────────────────────────────
+
+// Checked this session; deliberately not persisted, so every app open rechecks once
+const airingChecked = new Set<string>();
+// Leaving and reopening the schedule mid-check shares the request already in flight
+const airingInFlight = new Map<string, Promise<void>>();
+
+/** Fetch a show's next episode, saving only if it changed (each save syncs the whole library). */
+export function refreshAiring(id: string): Promise<void> {
+  const existing = state.items[id];
+  if (!existing || existing.type !== 'tv' || airingChecked.has(id)) return Promise.resolve();
+  const running = airingInFlight.get(id);
+  if (running) return running;
+  const check = fetchAiring(existing.tmdbId)
+    .then((airing) => {
+      airingChecked.add(id);
+      const current = state.items[id];
+      if (!current || JSON.stringify(current.airing) === JSON.stringify(airing)) return;
+      putItem({ ...current, airing });
+    })
+    .finally(() => airingInFlight.delete(id));
+  airingInFlight.set(id, check);
+  return check;
 }
 
 // ─── Export / import ─────────────────────────────────────────────────────────

@@ -62,9 +62,16 @@ URL.revokeObjectURL = () => {};
 const server = memoryStore();
 let offline = false;
 let signedOut = false;
+const tmdbCalls: string[] = [];
+let tmdbFails = false;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
   if (offline) throw new TypeError('fetch failed');
+  if (url.startsWith('/api/tmdb')) {
+    tmdbCalls.push(url);
+    if (tmdbFails) return new Response('{}', { status: 500 });
+    return Response.json({ status: 'Returning Series', next_episode_to_air: { season_number: 2, episode_number: 1, name: 'Back', air_date: '2027-01-05' } });
+  }
   if (!url.startsWith('/api/sync')) return new Response(null, { status: 404 });
   if (signedOut) return new Response(null, { status: 401 });
   return handleSync(new Request('https://t' + url, init), server);
@@ -136,4 +143,33 @@ assert.equal(server.doc.version, 1);
 assert.equal(serverItems()[0].id, 'movie-1');
 
 console.log('✓ sync client tests passed');
+
+// ─── Airing checks for the schedule ─────────────────────────────────────────
+{
+  const show: MediaItem = { ...movie(50), id: 'tv-50', tmdbId: 50, type: 'tv', seasons: [], watched: {} };
+  server.doc = { version: 9, items: [show] };
+  await syncNow();
+  const before = server.doc.version;
+
+  // a failed check doesn't count as checked
+  tmdbFails = true;
+  await assert.rejects(store.refreshAiring('tv-50'));
+  tmdbFails = false;
+
+  // overlapping checks (tab reopened mid-check) share one request
+  tmdbCalls.length = 0;
+  await Promise.all([store.refreshAiring('tv-50'), store.refreshAiring('tv-50')]);
+  assert.equal(tmdbCalls.length, 1);
+  assert.equal(store.getState().items['tv-50'].airing?.next?.airDate, '2027-01-05');
+
+  // checked once per session after that
+  await store.refreshAiring('tv-50');
+  assert.equal(tmdbCalls.length, 1);
+
+  // the change syncs like any edit
+  await syncNow();
+  assert.equal(server.doc.version, before + 1);
+  assert.equal((serverItems()[0] as MediaItem).airing?.status, 'Returning Series');
+  console.log('✓ airing check tests passed');
+}
 process.exit(0); // don't wait on the pending debounce timer

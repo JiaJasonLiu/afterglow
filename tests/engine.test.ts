@@ -110,3 +110,42 @@ assert.equal(zero, 0);
 assert.equal(same.status, 'completed');
 
 console.log('✓ mergeRefresh tests passed');
+
+// ─── buildSchedule: next airings grouped by how soon ─────────────────────────
+import { buildSchedule } from '../src/engine/schedule.ts';
+
+const today = '2026-12-13';
+const airingShow = (id: number, over: Partial<MediaItem>): MediaItem =>
+  show({ id: `tv-${id}`, tmdbId: id, title: `Show ${id}`, ...over });
+const next = (airDate: string) => ({ season: 2, episode: 3, name: 'Next one', airDate });
+
+const sched = buildSchedule([
+  airingShow(1, { airing: { status: 'Returning Series', next: next('2026-12-13') } }),
+  airingShow(2, { airing: { status: 'Returning Series', next: next('2026-12-14') } }),
+  airingShow(3, { airing: { status: 'Returning Series', next: next('2026-12-19') } }),
+  airingShow(4, { airing: { status: 'Returning Series', next: next('2027-02-01') } }),
+  airingShow(5, { airing: { status: 'Returning Series' } }),                          // no date yet
+  airingShow(6, { airing: { status: 'Ended' } }),                                     // left out
+  airingShow(7, { status: 'dropped', airing: { status: 'Returning Series', next: next('2026-12-13') } }),
+  airingShow(8, { airing: { status: 'Returning Series', next: next('2026-12-01') } }), // stale: aired since the last check
+  airingShow(9, { status: 'completed', airing: { status: 'Returning Series', next: next('2026-12-20') } }),
+  movie,
+], today);
+
+assert.deepEqual(sched.today.map((e) => e.item.id), ['tv-1']);
+assert.deepEqual(sched.tomorrow.map((e) => e.item.id), ['tv-2']);
+assert.deepEqual(sched.thisWeek.map((e) => e.item.id), ['tv-3', 'tv-9']); // within 7 days, soonest first
+assert.deepEqual(sched.later.map((e) => e.item.id), ['tv-4']);
+assert.deepEqual(sched.noDate.map((i) => i.id), ['tv-5', 'tv-8']);
+assert.equal(sched.thisWeek[0].daysAway, 6);
+assert.equal(sched.later[0].daysAway, 50);
+
+// not checked yet: falls back to the first future-dated episode in stored seasons
+const unchecked = airingShow(10, { seasons: [
+  { n: 1, name: 'S1', episodes: [{ n: 1, name: 'Aired', airDate: '2026-11-01' }, { n: 2, name: 'Soon', airDate: '2026-12-15' }] },
+]});
+const fallback = buildSchedule([unchecked], today);
+assert.equal(fallback.thisWeek[0].episode, 2);
+assert.equal(fallback.thisWeek[0].name, 'Soon');
+
+console.log('✓ buildSchedule tests passed');

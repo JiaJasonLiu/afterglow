@@ -12,7 +12,7 @@ function BigStat({ value, label }: { value: string; label: string }) {
   );
 }
 
-export function StatsScreen() {
+export function StatsPanel() {
   const { items } = useStore();
   const stats = useMemo(() => computeStats(Object.values(items)), [items]);
 
@@ -22,11 +22,8 @@ export function StatsScreen() {
   const totalEmotions = Object.values(stats.emotionCounts).reduce((a, b) => a + b, 0);
 
   return (
-    <div className="px-4 pb-28">
-      <header className="pt-6 pb-4">
-        <p className="font-mono text-[11px] tracking-[0.25em] text-dim uppercase">Your watch life</p>
-        <h1 className="text-3xl font-bold tracking-tight">Stats</h1>
-      </header>
+    <section className="mb-6">
+      <p className="mb-2 font-mono text-[11px] tracking-[0.25em] text-dim uppercase">Your watch life</p>
 
       <div className="grid grid-cols-2 gap-2.5">
         <BigStat value={String(stats.episodesWatched)} label="episodes checked in" />
@@ -84,6 +81,6 @@ export function StatsScreen() {
           </div>
         )}
       </div>
-    </div>
+    </section>
   );
 }

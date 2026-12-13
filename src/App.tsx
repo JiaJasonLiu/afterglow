@@ -1,19 +1,19 @@
 import { useState } from 'react';
-import { BarChart3, LibraryBig, Search, Settings, X } from 'lucide-react';
+import { CalendarClock, LibraryBig, Search, Settings, X } from 'lucide-react';
 import { useStore } from './hooks/useStore.ts';
 import { setSyncNotice } from './engine/store.ts';
 import { LibraryScreen } from './components/LibraryScreen.tsx';
 import { SearchScreen } from './components/SearchScreen.tsx';
 import { DetailScreen } from './components/DetailScreen.tsx';
-import { StatsScreen } from './components/StatsScreen.tsx';
+import { ScheduleScreen } from './components/ScheduleScreen.tsx';
 import { SettingsScreen } from './components/SettingsScreen.tsx';
 
-type Tab = 'library' | 'search' | 'stats' | 'settings';
+type Tab = 'library' | 'search' | 'schedule' | 'settings';
 
 const TABS: { id: Tab; label: string; icon: typeof LibraryBig }[] = [
   { id: 'library', label: 'Library', icon: LibraryBig },
   { id: 'search', label: 'Search', icon: Search },
-  { id: 'stats', label: 'Stats', icon: BarChart3 },
+  { id: 'schedule', label: 'Schedule', icon: CalendarClock },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -50,7 +50,7 @@ export default function App() {
         <>
           {tab === 'library' && <LibraryScreen onOpenItem={openItem} onGoSearch={() => setTab('search')} />}
           {tab === 'search' && <SearchScreen onOpenItem={openItem} />}
-          {tab === 'stats' && <StatsScreen />}
+          {tab === 'schedule' && <ScheduleScreen onOpenItem={openItem} />}
           {tab === 'settings' && <SettingsScreen />}
         </>
       )}

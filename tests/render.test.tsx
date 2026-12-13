@@ -24,6 +24,6 @@ await new Promise<void>((resolve) => {
 const html = document.body.innerHTML;
 if (!html.includes('Afterglow')) throw new Error('App shell did not render');
 if (!html.includes('Nothing here yet')) throw new Error('Empty library state missing');
-if (!html.includes('Library') || !html.includes('Stats')) throw new Error('Bottom nav missing');
+if (!html.includes('Library') || !html.includes('Schedule')) throw new Error('Bottom nav missing');
 
 console.log('✓ jsdom render smoke test passed');

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Download, LogOut, Trash2, Upload } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
 import { clearAll, exportJson, importJson } from '../engine/store.ts';
+import { StatsPanel } from './StatsPanel.tsx';
 
 export function SettingsScreen() {
   const { items } = useStore();
@@ -33,6 +34,8 @@ export function SettingsScreen() {
         <p className="font-mono text-[11px] tracking-[0.25em] text-dim uppercase">Afterglow</p>
         <h1 className="text-3xl font-bold tracking-tight">Settings</h1>
       </header>
+
+      <StatsPanel />
 
       <div className="rounded-2xl border border-line bg-panel p-4">
         <p className="font-semibold">Account</p>
