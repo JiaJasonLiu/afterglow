@@ -132,6 +132,15 @@ export function nextEpisode(item: MediaItem): { season: number; ep: EpisodeInfo 
   return null;
 }
 
+/** Unwatched episodes airing before S{season}E{episode}; specials never count as "before" */
+export function earlierUnwatched(item: MediaItem, season: number, episode: number): { season: number; ep: EpisodeInfo }[] {
+  if (season === 0) return [];
+  const w = item.watched ?? {};
+  return countableEpisodes(item).filter(
+    (e) => (e.season < season || (e.season === season && e.ep.n < episode)) && !w[epKey(e.season, e.ep.n)],
+  );
+}
+
 /** Best-guess minutes watched for an item */
 export function minutesWatched(item: MediaItem): number {
   if (item.type === 'movie') return item.watchedAt ? (item.runtime ?? 110) : 0;

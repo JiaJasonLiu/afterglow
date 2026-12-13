@@ -1,7 +1,7 @@
 // Headless engine tests — pure logic, no DOM, no IndexedDB.
 import assert from 'node:assert/strict';
 import {
-  epKey, nextEpisode, progressOf, totalCount, watchedCount, minutesWatched,
+  earlierUnwatched, epKey, nextEpisode, progressOf, totalCount, watchedCount, minutesWatched,
   type MediaItem,
 } from '../src/engine/types.ts';
 import { computeStats } from '../src/engine/stats.ts';
@@ -39,6 +39,13 @@ const done = show({ watched: {
 assert.equal(nextEpisode(done), null);
 assert.equal(progressOf(done), 1);
 assert.equal(watchedCount(done), 4);
+
+// earlier unwatched: airing order before the target, skipping watched and specials
+const gaps = (item: MediaItem, s: number, e: number) => earlierUnwatched(item, s, e).map((x) => epKey(x.season, x.ep.n));
+assert.deepEqual(gaps(show(), 2, 1), ['s1e1', 's1e2', 's1e3']);
+assert.deepEqual(gaps(s1, 1, 3), ['s1e2']);
+assert.deepEqual(gaps(show(), 1, 1), []);
+assert.deepEqual(gaps(show(), 0, 1), []);
 
 // runtime fallback: anime default 24min when episode runtime missing
 assert.equal(minutesWatched(done), 24 + 24 + 24 + 25);

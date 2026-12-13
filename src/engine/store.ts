@@ -216,6 +216,18 @@ export function markSeason(id: string, season: number, asWatched: boolean) {
   putItem(withAutoStatus({ ...item, watched }));
 }
 
+export function markWatched(id: string, eps: { season: number; episode: number }[]) {
+  const item = state.items[id];
+  if (!item || item.type !== 'tv') return;
+  const watched = { ...(item.watched ?? {}) };
+  const at = Date.now();
+  for (const { season, episode } of eps) {
+    const key = epKey(season, episode);
+    if (!watched[key]) watched[key] = { at };
+  }
+  putItem(withAutoStatus({ ...item, watched }));
+}
+
 // ─── Movies ──────────────────────────────────────────────────────────────────
 
 export function toggleMovieWatched(id: string): boolean {

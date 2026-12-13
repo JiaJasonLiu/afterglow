@@ -4,6 +4,7 @@ import { useStore } from '../hooks/useStore.ts';
 import {
   checkInNext,
   markSeason,
+  markWatched,
   refreshItem,
   removeItem,
   setEmotion,
@@ -15,6 +16,7 @@ import {
   toggleMovieWatched,
 } from '../engine/store.ts';
 import {
+  earlierUnwatched,
   emotionById,
   epKey,
   nextEpisode,
@@ -22,6 +24,7 @@ import {
   totalCount,
   watchedCount,
   type EmotionId,
+  type EpisodeInfo,
   type MediaItem,
   type WatchStatus,
 } from '../engine/types.ts';
@@ -36,11 +39,35 @@ export function SeasonBlock({
   const season = item.seasons?.find((s) => s.n === seasonN);
   const [open, setOpen] = useState(false);
   const [pendingEmotion, setPendingEmotion] = useState<{ ep: number; name: string } | null>(null);
+  // ep set = ticking one episode; unset = ticking the whole season
+  const [catchUp, setCatchUp] = useState<{ ep?: EpisodeInfo; earlier: { season: number; ep: EpisodeInfo }[] } | null>(null);
   if (!season) return null;
 
   const w = item.watched ?? {};
   const done = season.episodes.filter((ep) => w[epKey(season.n, ep.n)]).length;
   const allDone = done === season.episodes.length && season.episodes.length > 0;
+
+  const markEpisode = (ep: EpisodeInfo, earlier: { season: number; ep: EpisodeInfo }[]) => {
+    beforeChange?.();
+    markWatched(item.id, [...earlier.map((e) => ({ season: e.season, episode: e.ep.n })), { season: season.n, episode: ep.n }]);
+    setPendingEmotion({ ep: ep.n, name: `S${season.n}E${ep.n} · ${ep.name}` });
+  };
+
+  const markWholeSeason = (earlier: { season: number; ep: EpisodeInfo }[]) => {
+    beforeChange?.();
+    markWatched(item.id, [
+      ...earlier.map((e) => ({ season: e.season, episode: e.ep.n })),
+      ...season.episodes.map((ep) => ({ season: season.n, episode: ep.n })),
+    ]);
+  };
+
+  const resolveCatchUp = (withEarlier: boolean) => {
+    if (!catchUp) return;
+    const earlier = withEarlier ? catchUp.earlier : [];
+    if (catchUp.ep) markEpisode(catchUp.ep, earlier);
+    else markWholeSeason(earlier);
+    setCatchUp(null);
+  };
 
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-panel">
@@ -54,8 +81,14 @@ export function SeasonBlock({
         <button
           onClick={(e) => {
             e.stopPropagation();
-            beforeChange?.();
-            markSeason(item.id, season.n, !allDone);
+            if (allDone) {
+              beforeChange?.();
+              markSeason(item.id, season.n, false);
+              return;
+            }
+            const earlier = earlierUnwatched(item, season.n, Math.min(...season.episodes.map((ep) => ep.n)));
+            if (earlier.length > 0) setCatchUp({ earlier });
+            else markWholeSeason([]);
           }}
           aria-label={allDone ? 'Unmark season' : 'Mark season watched'}
           className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors ${
@@ -75,9 +108,14 @@ export function SeasonBlock({
               <div key={ep.n} className="flex items-center gap-3 border-b border-line/50 px-3.5 py-2.5 last:border-b-0">
                 <button
                   onClick={() => {
-                    beforeChange?.();
-                    const nowWatched = toggleEpisode(item.id, season.n, ep.n);
-                    if (nowWatched) setPendingEmotion({ ep: ep.n, name: `S${season.n}E${ep.n} · ${ep.name}` });
+                    if (checkIn) {
+                      beforeChange?.();
+                      toggleEpisode(item.id, season.n, ep.n);
+                      return;
+                    }
+                    const earlier = earlierUnwatched(item, season.n, ep.n);
+                    if (earlier.length > 0) setCatchUp({ ep, earlier });
+                    else markEpisode(ep, []);
                   }}
                   aria-label={checkIn ? 'Unmark episode' : 'Mark episode watched'}
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition-transform active:scale-90 ${
@@ -98,6 +136,16 @@ export function SeasonBlock({
         </div>
       )}
 
+      {catchUp && (
+        <CatchUpSheet
+          target={catchUp.ep ? `S${season.n}E${catchUp.ep.n}` : season.name}
+          earlier={catchUp.earlier}
+          justThis={catchUp.ep ? 'Just this episode' : 'Just this season'}
+          onAnswer={resolveCatchUp}
+          onCancel={() => setCatchUp(null)}
+        />
+      )}
+
       {pendingEmotion && (
         <EmotionPopSheet
           title={pendingEmotion.name}
@@ -108,6 +156,44 @@ export function SeasonBlock({
           onSkip={() => setPendingEmotion(null)}
         />
       )}
+    </div>
+  );
+}
+
+function CatchUpSheet({
+  target, earlier, justThis, onAnswer, onCancel,
+}: {
+  target: string;
+  earlier: { season: number; ep: EpisodeInfo }[];
+  justThis: string;
+  onAnswer: (withEarlier: boolean) => void;
+  onCancel: () => void;
+}) {
+  const first = earlier[0];
+  const last = earlier[earlier.length - 1];
+  const range = earlier.length === 1
+    ? `S${first.season}E${first.ep.n}`
+    : `S${first.season}E${first.ep.n} – S${last.season}E${last.ep.n}`;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/70 backdrop-blur-sm" onClick={onCancel}>
+      <div
+        className="animate-pop-in mx-3 mb-6 w-full max-w-md rounded-3xl border border-line bg-panel p-5 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <p className="text-center text-lg font-semibold">Watched everything before {target}?</p>
+        <p className="mt-1 text-center text-sm text-dim">
+          {earlier.length} earlier episode{earlier.length === 1 ? ' isn’t' : 's aren’t'} checked in ({range}).
+        </p>
+        <div className="mt-4 flex flex-col gap-2">
+          <button onClick={() => onAnswer(true)} className="glow-gradient rounded-xl py-3 font-bold text-ink">
+            Yes, mark {earlier.length === 1 ? 'it' : `all ${earlier.length}`} watched
+          </button>
+          <button onClick={() => onAnswer(false)} className="rounded-xl border border-line py-3 font-semibold text-dim">
+            {justThis}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -251,6 +337,18 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
           </button>
         )}
 
+        {/* seasons */}
+        {item.type === 'tv' && item.seasons && (
+          <div className="flex flex-col gap-2.5">
+            <p className="px-1 font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Episodes</p>
+            {item.seasons
+              .filter((s) => s.episodes.length > 0)
+              .map((s) => (
+                <SeasonBlock key={s.n} item={item} seasonN={s.n} />
+              ))}
+          </div>
+        )}
+
         {/* rating + feeling */}
         <div className="rounded-3xl border border-line bg-panel p-4">
           <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Your verdict</p>
@@ -267,18 +365,6 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
             className="mt-4 w-full resize-none rounded-xl border border-line bg-panel-2 p-3 text-sm outline-none placeholder:text-dim focus:border-ember"
           />
         </div>
-
-        {/* seasons */}
-        {item.type === 'tv' && item.seasons && (
-          <div className="flex flex-col gap-2.5">
-            <p className="px-1 font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Episodes</p>
-            {item.seasons
-              .filter((s) => s.episodes.length > 0)
-              .map((s) => (
-                <SeasonBlock key={s.n} item={item} seasonN={s.n} />
-              ))}
-          </div>
-        )}
 
         {item.overview && (
           <div className="px-1">
