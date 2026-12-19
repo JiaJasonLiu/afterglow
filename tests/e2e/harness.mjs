@@ -124,20 +124,30 @@ export const launch = () => chromium.launch({ headless: true });
 export async function session(browser, seed = {}) {
   const state = {
     version: seed.version ?? 0, items: seed.items ?? [], dismissed: seed.dismissed ?? [],
-    syncMode: 'ok', tmdbMode: 'ok', puts: [], gets: 0, tmdbCalls: [], extraEpisodes: {}, console: [], pageErrors: [],
+    syncMode: 'ok', tmdbMode: 'ok', puts: [], gets: 0, fullGets: 0, tmdbCalls: [], extraEpisodes: {}, console: [], pageErrors: [],
   };
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true, acceptDownloads: true });
-  await ctx.route('**/api/sync', async (route) => {
+  await ctx.route('**/api/sync*', async (route) => {
     const req = route.request();
     if (state.syncMode === 'offline') return route.abort('internetdisconnected');
     if (state.syncMode === '401') return route.fulfill({ status: 401, json: { error: 'unauthorized' } });
     if (state.syncMode === '500') return route.fulfill({ status: 500, json: { error: 'x' } });
     const doc = () => ({ version: state.version, items: state.items, dismissed: state.dismissed });
-    if (req.method() === 'GET') { state.gets++; return route.fulfill({ json: doc() }); }
+    if (req.method() === 'GET') {
+      state.gets++;
+      const have = new URL(req.url()).searchParams.get('have');
+      const unchanged = have !== null && Number(have) === state.version;
+      if (!unchanged) state.fullGets++;
+      return route.fulfill({ json: unchanged ? { version: state.version } : doc() });
+    }
     const body = req.postDataJSON();
     state.puts.push(body);
     if (body.baseVersion !== state.version) return route.fulfill({ status: 409, json: doc() });
-    state.items = body.items;
+    const changed = new Map(body.changed.map((c) => [c.id, c]));
+    state.items = [
+      ...state.items.filter((i) => !body.removed.includes(i.id)).map((i) => { const c = changed.get(i.id); changed.delete(i.id); return c ?? i; }),
+      ...changed.values(),
+    ];
     if (body.dismissed) state.dismissed = body.dismissed;
     state.version++;
     return route.fulfill({ json: { version: state.version } });

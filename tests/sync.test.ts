@@ -9,6 +9,7 @@ import type { MediaItem } from '../src/engine/types.ts';
 function memoryStore(): SyncStore & { doc: LibraryDoc } {
   const s = {
     doc: { version: 0, items: [], dismissed: [] } as LibraryDoc,
+    async version() { return s.doc.version; },
     async read() { return structuredClone(s.doc); },
     async write(base: number, items: unknown[], dismissed?: unknown[]) {
       if (base !== s.doc.version) return null;
@@ -47,7 +48,23 @@ function memoryStore(): SyncStore & { doc: LibraryDoc } {
   await call('PUT', { baseVersion: base + 1, items: [{ id: 'b' }] });
   assert.deepEqual(store.doc.dismissed, [{ id: 'tv-9' }]);
 
-  for (const bad of [null, {}, { baseVersion: '1', items: [] }, { baseVersion: 1.5, items: [] }, { baseVersion: 1, items: {} }, { baseVersion: 1, items: [], dismissed: 'x' }]) {
+  // an edit sends only what it touched: changed titles replace or join, removed ones go, the rest stay
+  await call('PUT', { baseVersion: store.doc.version, items: [{ id: 'a', n: 1 }, { id: 'b' }, { id: 'c' }] });
+  res = await call('PUT', { baseVersion: store.doc.version, changed: [{ id: 'a', n: 2 }, { id: 'd' }], removed: ['b'] });
+  assert.equal(res.status, 200);
+  assert.deepEqual(store.doc.items, [{ id: 'a', n: 2 }, { id: 'c' }, { id: 'd' }]);
+  assert.deepEqual(store.doc.dismissed, [{ id: 'tv-9' }]);
+  // built on an old version, it's refused like a whole-library push
+  res = await call('PUT', { baseVersion: store.doc.version - 1, changed: [{ id: 'z' }], removed: [] });
+  assert.equal(res.status, 409);
+  assert.equal(((await res.json()) as LibraryDoc).items.length, 3);
+
+  // a device already on the stored version is told so without the library being sent
+  const get = (query: string) => handleSync(new Request(`https://t/api/sync${query}`), store);
+  assert.deepEqual(await (await get(`?have=${store.doc.version}`)).json(), { version: store.doc.version });
+  assert.equal(((await (await get(`?have=${store.doc.version - 1}`)).json()) as LibraryDoc).items.length, 3);
+
+  for (const bad of [null, {}, { baseVersion: 1, changed: [] }, { baseVersion: 1, changed: [{}], removed: [] }, { baseVersion: '1', items: [] }, { baseVersion: 1.5, items: [] }, { baseVersion: 1, items: {} }, { baseVersion: 1, items: [], dismissed: 'x' }]) {
     assert.equal((await call('PUT', bad)).status, 400, JSON.stringify(bad));
   }
   assert.equal((await call('DELETE')).status, 405);
@@ -69,6 +86,7 @@ const server = memoryStore();
 let offline = false;
 let signedOut = false;
 const tmdbCalls: string[] = [];
+const syncCalls: { method: string; url: string; body?: { items?: unknown[]; changed?: MediaItem[]; removed?: string[] } }[] = [];
 let tmdbFails = false;
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = String(input);
@@ -80,6 +98,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (!url.startsWith('/api/sync')) return new Response(null, { status: 404 });
   if (signedOut) return new Response(null, { status: 401 });
+  syncCalls.push({ method: init?.method ?? 'GET', url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
   return handleSync(new Request('https://t' + url, init), server);
 }) as typeof fetch;
 
@@ -210,6 +229,47 @@ console.log('✓ sync client tests passed');
   tmdbFails = false;
   console.log('✓ optimistic add tests passed');
 }
+// ─── A push carries only the titles an edit touched; a pull skips the download when nothing moved ──
+{
+  await syncNow();
+  await store.importJson(JSON.stringify({ app: 'afterglow', items: [movie(70), movie(71), movie(72)] }));
+  await syncNow();
+  const total = serverItems().length;
+
+  syncCalls.length = 0;
+  store.setRating('movie-71', 3);
+  store.removeItem('movie-72');
+  await syncNow();
+  const put = syncCalls.find((c) => c.method === 'PUT')!;
+  assert.equal(put.body!.items, undefined);
+  assert.deepEqual(put.body!.changed!.map((i) => i.id), ['movie-71']);
+  assert.deepEqual(put.body!.removed, ['movie-72']);
+  assert.equal(serverItems().length, total - 1);
+  assert.equal(serverItems().find((i) => i.id === 'movie-71')!.rating, 3);
+  assert.equal(serverItems().find((i) => i.id === 'movie-70')!.title, 'Movie 70');
+
+  // nothing changed anywhere: the pull asks by version and gets no library back
+  syncCalls.length = 0;
+  const kept = store.getState().items;
+  await syncNow();
+  assert.deepEqual(syncCalls.map((c) => `${c.method} ${c.url}`), [`GET /api/sync?have=${server.doc.version}`]);
+  assert.equal(store.getState().items, kept);
+
+  // an edit that couldn't be sent is remembered on the device until it has been
+  const { idb, STORE_META } = await import('../src/engine/db.ts');
+  offline = true;
+  store.setRating('movie-70', 5);
+  await syncNow();
+  assert.deepEqual(await idb.get(STORE_META, 'syncPending'), ['movie-70']);
+  offline = false;
+  await syncNow();
+  assert.equal(serverItems().find((i) => i.id === 'movie-70')!.rating, 5);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(await idb.get(STORE_META, 'syncPending'), undefined);
+  store.setSyncNotice('');
+  console.log('✓ partial push and version-only pull tests passed');
+}
+
 // ─── Edits that change nothing don't sync; a damaged import is refused whole ──
 {
   await syncNow();

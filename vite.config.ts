@@ -41,8 +41,9 @@ export default defineConfig(({ mode }) => {
                 navigateFallbackDenylist: [/^\/(login|logout|api)(\/|$)/],
                 runtimeCaching: [
                   {
-                    // TMDB posters/backdrops: cache-first, they never change per URL
-                    urlPattern: /^https:\/\/image\.tmdb\.org\/.*/,
+                    // TMDB posters/backdrops: cache-first, they never change per URL.
+                    // Not the ?offline downloads, which are kept in IndexedDB instead.
+                    urlPattern: /^https:\/\/image\.tmdb\.org\/[^?]*$/,
                     handler: 'CacheFirst',
                     options: {
                       cacheName: 'tmdb-images',

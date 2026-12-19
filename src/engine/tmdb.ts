@@ -329,7 +329,8 @@ export async function fetchFullItem(type: MediaType, tmdbId: number): Promise<Om
 /** Download a poster as a Blob for offline caching. Returns null on failure. */
 export async function fetchPosterBlob(posterPath: string): Promise<Blob | null> {
   try {
-    const res = await fetch(IMG(posterPath, 'w342'));
+    // its own URL: the copy an <img> already cached comes without CORS headers, and reusing it fails
+    const res = await fetch(`${IMG(posterPath, 'w342')}?offline=1`);
     if (!res.ok) return null;
     return await res.blob();
   } catch {

@@ -452,6 +452,24 @@ if (only.includes('E')) {
   await check('E1 a new device pulls the library from the server', async () => {
     await page.getByText('Old Classic').waitFor();
   });
+  await check('E1b an edit uploads only the title it touched; coming back to the app downloads nothing', async () => {
+    state.items = [...state.items, { ...seedItem, id: 'tv-999', tmdbId: 999, title: 'Untouched' }];
+    state.version += 1;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.getByText('Untouched').waitFor();
+    const before = state.puts.length;
+    await page.getByRole('button', { name: /Old Classic/ }).click();
+    await page.getByRole('button', { name: 'Rate 4 stars' }).click();
+    await until(() => serverItem(state, 'tv-101')?.rating === 4, 'edit not pushed');
+    const put = state.puts[before];
+    expect(!put.items && put.changed.length === 1 && put.changed[0].id === 'tv-101' && put.removed.length === 0, `push carried ${put.items ? 'the whole library' : put.changed.length + ' titles'}`);
+    expect(serverItem(state, 'tv-999'), 'a title the edit did not touch was lost');
+    const full = state.fullGets;
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.waitForTimeout(500);
+    expect(state.fullGets === full, 'the library was downloaded again though nothing changed');
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+  });
   await check('E2 offline edit: notice shown, edit kept, pushed once back online', async () => {
     await page.getByRole('button', { name: /Old Classic/ }).click();
     state.syncMode = 'offline';
