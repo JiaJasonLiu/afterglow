@@ -50,6 +50,12 @@ npm test
 
 Headless engine tests (progress math, next-episode ordering, specials exclusion, runtime fallbacks, stats aggregation) plus a jsdom smoke render with a fake IndexedDB.
 
+```bash
+npm run test:e2e
+```
+
+Every screen driven in headless Chromium (Playwright) against a dev server the test starts itself. `/api/sync` and `/api/tmdb` are faked, so it never touches the real library. Needs a Chromium for Playwright (`npx playwright install chromium`).
+
 ## Builds
 
 - `npm run build` — installable **PWA**: manifest + icons + workbox service worker. App shell and fonts precached, TMDB posters runtime-cached (cache-first, 90 days). Host `dist/` anywhere (even a LAN static server), open on your phone, Add to Home Screen — it launches and works fully offline afterwards.
