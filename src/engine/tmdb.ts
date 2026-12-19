@@ -7,7 +7,7 @@ export const IMG = (path: string, size = 'w342') => `https://image.tmdb.org/t/p/
 
 async function getJson<T>(path: string, params: Record<string, string> = {}): Promise<T> {
   const res = await fetch(`/api/tmdb?${new URLSearchParams({ path, ...params })}`);
-  if (res.status === 401) throw new Error('Signed out. Reload the page to sign in again.');
+  if (res.status === 401) throw new Error('Signed out. Sign in again to carry on.');
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { error?: string } | null;
     throw new Error(body?.error ?? `TMDB error ${res.status}`);

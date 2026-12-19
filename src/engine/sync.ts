@@ -92,7 +92,7 @@ async function request(method: 'GET' | 'PUT', body?: unknown): Promise<Response 
     return null;
   }
   if (res.status === 401) {
-    notify('Signed out. Reload the page to sign in again.');
+    notify('Signed out, so changes aren’t syncing.');
     return null;
   }
   if (!res.ok && res.status !== 409) {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Check, Clapperboard, Pause, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
 import {
@@ -10,7 +10,7 @@ import {
   type MediaItem,
   type WatchStatus,
 } from '../engine/types.ts';
-import { Poster, ProgressBar } from './ui.tsx';
+import { Poster, ProgressBar, Sheet } from './ui.tsx';
 
 type KindFilter = 'all' | 'tv' | 'anime' | 'movie';
 type StatusFilter = 'all' | WatchStatus;
@@ -99,12 +99,6 @@ function FilterSheet({
   onStatus: (s: StatusFilter) => void;
   onClose: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-
   // Each section's counts respect the other section's choice, so a number always matches what you'd see.
   const statusCount = (s: StatusFilter) => items.filter((it) => matchesKind(it, kind) && matchesStatus(it, s)).length;
   const kindCount = (k: KindFilter) => items.filter((it) => matchesStatus(it, status) && matchesKind(it, k)).length;
@@ -112,55 +106,48 @@ function FilterSheet({
   const isDefault = kind === DEFAULT_KIND && status === DEFAULT_STATUS;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/70 backdrop-blur-sm" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-label="Filter library"
-        className="animate-pop-in mx-3 mb-6 w-full max-w-md rounded-3xl border border-line bg-panel p-5 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
-          <p className="text-lg font-semibold">Filter</p>
-          <button
-            onClick={() => { onKind(DEFAULT_KIND); onStatus(DEFAULT_STATUS); }}
-            disabled={isDefault}
-            className="text-sm font-medium text-ember disabled:text-dim disabled:opacity-50"
-          >
-            Reset
-          </button>
-        </div>
-
-        <p className="mt-4 text-xs font-semibold tracking-[0.2em] text-dim uppercase">Status</p>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {STATUSES.map((s) => (
-            <FilterOption
-              key={s.id}
-              label={s.label}
-              count={statusCount(s.id)}
-              selected={status === s.id}
-              onSelect={() => onStatus(s.id)}
-            />
-          ))}
-        </div>
-
-        <p className="mt-5 text-xs font-semibold tracking-[0.2em] text-dim uppercase">Type</p>
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          {KINDS.map((k) => (
-            <FilterOption
-              key={k.id}
-              label={k.label}
-              count={kindCount(k.id)}
-              selected={kind === k.id}
-              onSelect={() => onKind(k.id)}
-            />
-          ))}
-        </div>
-
-        <button onClick={onClose} className="glow-gradient mt-6 w-full rounded-full py-3 font-semibold text-ink">
-          Show {resultCount} {resultCount === 1 ? 'title' : 'titles'}
+    <Sheet label="Filter library" onClose={onClose} className="rounded-3xl border border-line bg-panel p-5 shadow-2xl">
+      <div className="flex items-center justify-between">
+        <p className="text-lg font-semibold">Filter</p>
+        <button
+          onClick={() => { onKind(DEFAULT_KIND); onStatus(DEFAULT_STATUS); }}
+          disabled={isDefault}
+          className="text-sm font-medium text-ember disabled:text-dim disabled:opacity-50"
+        >
+          Reset
         </button>
       </div>
-    </div>
+
+      <p className="mt-4 text-xs font-semibold tracking-[0.2em] text-dim uppercase">Status</p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {STATUSES.map((s) => (
+          <FilterOption
+            key={s.id}
+            label={s.label}
+            count={statusCount(s.id)}
+            selected={status === s.id}
+            onSelect={() => onStatus(s.id)}
+          />
+        ))}
+      </div>
+
+      <p className="mt-5 text-xs font-semibold tracking-[0.2em] text-dim uppercase">Type</p>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {KINDS.map((k) => (
+          <FilterOption
+            key={k.id}
+            label={k.label}
+            count={kindCount(k.id)}
+            selected={kind === k.id}
+            onSelect={() => onKind(k.id)}
+          />
+        ))}
+      </div>
+
+      <button onClick={onClose} className="glow-gradient mt-6 w-full rounded-full py-3 font-semibold text-ink">
+        Show {resultCount} {resultCount === 1 ? 'title' : 'titles'}
+      </button>
+    </Sheet>
   );
 }
 
@@ -303,7 +290,18 @@ export function LibraryScreen({
           </button>
         </div>
       ) : list.length === 0 ? (
-        <p className="mt-16 text-center text-sm text-dim">No titles match these filters.</p>
+        <div className="mt-16 flex flex-col items-center text-center">
+          <p className="text-sm text-dim">No titles match these filters.</p>
+          <p className="mt-1 text-sm text-dim">
+            {allItems.length} {allItems.length === 1 ? 'title' : 'titles'} in your library.
+          </p>
+          <button
+            onClick={() => { setKind('all'); setStatus('all'); }}
+            className="mt-4 rounded-full border border-line bg-panel px-5 py-2.5 text-sm font-semibold text-ember active:scale-95"
+          >
+            Show all {allItems.length}
+          </button>
+        </div>
       ) : (
         <div className="mt-4 grid grid-cols-3 gap-x-3 gap-y-5 pb-28">
           {list.map((item) => (

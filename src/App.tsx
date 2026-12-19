@@ -1,7 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarClock, Compass, LibraryBig, Settings, X } from 'lucide-react';
 import { useStore } from './hooks/useStore.ts';
+import { useBackCloses } from './hooks/useBackCloses.ts';
 import { setSyncNotice } from './engine/store.ts';
+import type { SearchResult } from './engine/tmdb.ts';
 import { LibraryScreen } from './components/LibraryScreen.tsx';
 import { ExploreScreen } from './components/ExploreScreen.tsx';
 import { DetailScreen } from './components/DetailScreen.tsx';
@@ -18,9 +20,17 @@ const TABS: { id: Tab; label: string; icon: typeof LibraryBig }[] = [
 ];
 
 export default function App() {
-  const { ready, syncNotice } = useStore();
+  const { ready, syncNotice, items } = useStore();
   const [tab, setTab] = useState<Tab>('library');
-  const [openId, setOpenId] = useState<string | null>(null);
+  // `preview` is the search result a title was opened from, which is all there is to show until it's in the library
+  const [requested, setOpen] = useState<{ id: string; preview?: SearchResult } | null>(null);
+  // a library title removed on another device closes, so its screen isn't left empty with no way out
+  const open = requested && (items[requested.id] || requested.preview) ? requested : null;
+  const openId = open?.id ?? null;
+  useEffect(() => {
+    if (requested && !open) setOpen(null);
+  }, [requested, open]);
+  useBackCloses(open !== null, () => setOpen(null));
   // bumped by tapping Explore while already on it, which focuses its search
   const [exploreFocus, setExploreFocus] = useState(0);
   const listScrollY = useRef(0);
@@ -38,9 +48,9 @@ export default function App() {
     );
   }
 
-  const openItem = (id: string) => {
+  const openItem = (id: string, preview?: SearchResult) => {
     listScrollY.current = window.scrollY;
-    setOpenId(id);
+    setOpen({ id, preview });
   };
 
   return (
@@ -49,18 +59,25 @@ export default function App() {
       <div aria-hidden className="fixed inset-x-0 top-0 z-50 h-[env(safe-area-inset-top)] bg-ink" />
       {syncNotice && (
         <div className="sticky top-[env(safe-area-inset-top)] z-50 flex items-start gap-2 border-b border-line bg-panel-2 px-4 py-2.5 text-sm">
-          <p className="flex-1">{syncNotice}</p>
+          <p className="flex-1">
+            {syncNotice}
+            {syncNotice.startsWith('Signed out') && (
+              <a href="/login" className="ml-1.5 font-semibold text-ember underline">
+                Sign in
+              </a>
+            )}
+          </p>
           <button onClick={() => setSyncNotice('')} aria-label="Dismiss" className="text-dim">
             <X size={16} />
           </button>
         </div>
       )}
-      {openId ? (
-        <DetailScreen id={openId} onBack={() => setOpenId(null)} />
+      {open ? (
+        <DetailScreen key={open.id} id={open.id} preview={open.preview} onBack={() => setOpen(null)} />
       ) : (
         <>
           {tab === 'library' && <LibraryScreen onOpenItem={openItem} onGoSearch={() => setTab('explore')} />}
-          {tab === 'explore' && <ExploreScreen onOpenItem={openItem} focusSignal={exploreFocus} />}
+          {tab === 'explore' && <ExploreScreen onOpen={(r) => openItem(`${r.type}-${r.tmdbId}`, r)} focusSignal={exploreFocus} />}
           {tab === 'schedule' && <ScheduleScreen onOpenItem={openItem} />}
           {tab === 'settings' && <SettingsScreen />}
         </>
@@ -78,6 +95,7 @@ export default function App() {
                     if (id === 'explore' && tab === 'explore') setExploreFocus((n) => n + 1);
                     setTab(id);
                   }}
+                  aria-current={active ? 'page' : undefined}
                   className="flex w-20 flex-col items-center gap-1 transition-transform active:scale-90"
                 >
                   <Icon size={26} className={active ? 'text-ember' : 'text-dim'} strokeWidth={active ? 2.4 : 2} />

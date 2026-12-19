@@ -6,7 +6,6 @@ import { addFromSearch, dismiss, undismiss } from '../engine/store.ts';
 import { buildTaste, loadExplore, unseen, type ExploreKind, type ExploreSection } from '../engine/explore.ts';
 import { localToday } from '../engine/schedule.ts';
 import type { MediaItem } from '../engine/types.ts';
-import { PreviewScreen } from './PreviewScreen.tsx';
 import { Poster, Skeleton } from './ui.tsx';
 
 const resultId = (r: SearchResult) => `${r.type}-${r.tmdbId}`;
@@ -19,23 +18,20 @@ function addOptimistically(result: SearchResult, onToast: (t: Toast) => void) {
 }
 
 function ResultRow({
-  result, inLibrary, adding, onOpen, onPreview, onToast,
+  result, inLibrary, adding, onOpen, onToast,
 }: {
   result: SearchResult;
   inLibrary: boolean;
   adding: boolean;
-  onOpen: (id: string) => void;
-  onPreview: () => void;
+  onOpen: () => void;
   onToast: (t: Toast) => void;
 }) {
-  const id = resultId(result);
   const added = inLibrary || adding;
   const kindLabel = result.isAnime ? 'Anime' : result.type === 'tv' ? 'TV' : 'Movie';
 
   return (
     <div className="flex items-center gap-3 rounded-2xl border border-line bg-panel p-2.5">
-      {/* until the add finishes there's no library item to open, so it previews */}
-      <button onClick={() => (inLibrary ? onOpen(id) : onPreview())} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+      <button onClick={onOpen} className="flex min-w-0 flex-1 items-center gap-3 text-left">
         {result.posterPath ? (
           <img src={IMG(result.posterPath, 'w92')} alt="" className="h-16 w-11 shrink-0 rounded-lg object-cover" />
         ) : (
@@ -115,13 +111,13 @@ const ROW_LIMIT = 20;
 const COLLAPSE_MS = 200;
 
 function SectionRow({
-  section, items, adding, dismissed, onPreview, onToast,
+  section, items, adding, dismissed, onOpen, onToast,
 }: {
   section: ExploreSection;
   items: Record<string, MediaItem>;
   adding: string[];
   dismissed: ReturnType<typeof useStore>['dismissed'];
-  onPreview: (r: SearchResult) => void;
+  onOpen: (r: SearchResult) => void;
   onToast: (t: Toast) => void;
 }) {
   // added or hidden cards stay in place while they collapse, then drop out
@@ -153,7 +149,7 @@ function SectionRow({
               key={resultId(r)}
               result={r}
               leaving={leaving.includes(resultId(r)) && !shown.has(resultId(r))}
-              onPreview={() => onPreview(r)}
+              onPreview={() => onOpen(r)}
               onAdd={() => {
                 leave(resultId(r));
                 addOptimistically(r, onToast);
@@ -193,7 +189,7 @@ interface Toast {
 }
 
 // Outlive the component so search, filter and rows survive switching tabs or opening a title
-const lastSearch: { query: string; preview: SearchResult | null } = { query: '', preview: null };
+const lastSearch = { query: '' };
 // Every query's results this session, so backspacing to one shows it at once
 const searchCache = new Map<string, SearchResult[]>();
 const searchKey = (query: string) => query.trim().toLowerCase();
@@ -234,7 +230,7 @@ function useExploreSections(kind: ExploreKind, items: Record<string, MediaItem>,
   return sections;
 }
 
-export function ExploreScreen({ onOpenItem, focusSignal }: { onOpenItem: (id: string) => void; focusSignal: number }) {
+export function ExploreScreen({ onOpen, focusSignal }: { onOpen: (r: SearchResult) => void; focusSignal: number }) {
   const { items, adding, dismissed } = useStore();
   const [query, setQuery] = useState(lastSearch.query);
   const [results, setResults] = useState<SearchResult[]>(searchCache.get(searchKey(lastSearch.query)) ?? []);
@@ -242,12 +238,7 @@ export function ExploreScreen({ onOpenItem, focusSignal }: { onOpenItem: (id: st
   const [error, setError] = useState('');
   const [kind, setKindState] = useState<ExploreKind>(lastKind);
   const [toast, setToast] = useState<Toast | null>(null);
-  const [preview, setPreviewState] = useState<SearchResult | null>(lastSearch.preview);
   const inputRef = useRef<HTMLInputElement>(null);
-  const setPreview = (r: SearchResult | null) => {
-    lastSearch.preview = r;
-    setPreviewState(r);
-  };
   const setKind = (k: ExploreKind) => {
     lastKind = k;
     setKindState(k);
@@ -291,6 +282,7 @@ export function ExploreScreen({ onOpenItem, focusSignal }: { onOpenItem: (id: st
         setError('');
       } catch (e) {
         if (seq.current !== mySeq) return;
+        setResults([]);
         setError(e instanceof Error ? e.message : 'Search failed.');
       } finally {
         if (seq.current === mySeq) setSearching(false);
@@ -298,15 +290,6 @@ export function ExploreScreen({ onOpenItem, focusSignal }: { onOpenItem: (id: st
     }, SEARCH_DELAY_MS);
     return () => clearTimeout(t);
   }, [query]);
-
-  if (preview) {
-    // Leaving the preview first makes Back from the detail land on Explore, not here
-    const openFromPreview = (id: string) => {
-      setPreview(null);
-      onOpenItem(id);
-    };
-    return <PreviewScreen result={preview} onBack={() => setPreview(null)} onOpenItem={openFromPreview} />;
-  }
 
   return (
     <div className="px-4">
@@ -337,8 +320,7 @@ export function ExploreScreen({ onOpenItem, focusSignal }: { onOpenItem: (id: st
                 result={r}
                 inLibrary={Boolean(items[resultId(r)])}
                 adding={adding.includes(resultId(r))}
-                onOpen={onOpenItem}
-                onPreview={() => setPreview(r)}
+                onOpen={() => onOpen(r)}
                 onToast={setToast}
               />
             ))}
@@ -372,7 +354,7 @@ export function ExploreScreen({ onOpenItem, focusSignal }: { onOpenItem: (id: st
 
           {sections ? (
             sections.map((s) => (
-              <SectionRow key={s.id} section={s} items={items} adding={adding} dismissed={dismissed} onPreview={setPreview} onToast={setToast} />
+              <SectionRow key={s.id} section={s} items={items} adding={adding} dismissed={dismissed} onOpen={onOpen} onToast={setToast} />
             ))
           ) : (
             <SkeletonRows />

@@ -210,4 +210,26 @@ console.log('✓ sync client tests passed');
   tmdbFails = false;
   console.log('✓ optimistic add tests passed');
 }
+// ─── Edits that change nothing don't sync; a damaged import is refused whole ──
+{
+  await syncNow();
+  const before = server.doc.version;
+  const id = Object.keys(store.getState().items)[0];
+  const item = store.getState().items[id];
+  store.setNote(id, item.note);
+  store.setRating(id, item.rating);
+  store.setEmotion(id, item.emotion);
+  store.setStatus(id, item.status);
+  await syncNow();
+  assert.equal(server.doc.version, before);
+
+  const count = Object.keys(store.getState().items).length;
+  await assert.rejects(store.importJson('not json'), /Not an Afterglow export file/);
+  await assert.rejects(
+    store.importJson(JSON.stringify({ app: 'afterglow', items: [item, { id: 'tv-1' }, null] })),
+    /damaged/,
+  );
+  assert.equal(Object.keys(store.getState().items).length, count);
+  console.log('✓ no-op edit and import validation tests passed');
+}
 process.exit(0); // don't wait on the pending debounce timer

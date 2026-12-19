@@ -155,25 +155,25 @@ export function removeItem(id: string) {
 
 export function setStatus(id: string, status: WatchStatus) {
   const item = state.items[id];
-  if (!item || status === 'completed') return;
+  if (!item || status === 'completed' || item.status === status) return;
   putItem({ ...item, status });
 }
 
 export function setRating(id: string, rating: number) {
   const item = state.items[id];
-  if (!item) return;
+  if (!item || item.rating === rating) return;
   putItem({ ...item, rating });
 }
 
 export function setEmotion(id: string, emotion: EmotionId | undefined) {
   const item = state.items[id];
-  if (!item) return;
+  if (!item || item.emotion === emotion) return;
   putItem({ ...item, emotion });
 }
 
 export function setNote(id: string, note: string) {
   const item = state.items[id];
-  if (!item) return;
+  if (!item || item.note === note) return;
   putItem({ ...item, note });
 }
 
@@ -392,19 +392,40 @@ export function exportJson(): string {
   );
 }
 
+const STATUSES: WatchStatus[] = ['watching', 'completed', 'plan', 'onhold', 'dropped'];
+
+function isMediaItem(x: unknown): x is MediaItem {
+  const it = x as Partial<MediaItem> | null;
+  return (
+    !!it && typeof it === 'object' &&
+    (it.type === 'tv' || it.type === 'movie') && it.id === `${it.type}-${it.tmdbId}` &&
+    typeof it.title === 'string' && Array.isArray(it.genres) && STATUSES.includes(it.status as WatchStatus) &&
+    typeof it.rating === 'number' && typeof it.addedAt === 'number'
+  );
+}
+
 export async function importJson(json: string): Promise<number> {
-  const data = JSON.parse(json) as { app?: string; items?: MediaItem[]; dismissed?: DismissedTitle[] };
-  if (data.app !== 'afterglow' || !Array.isArray(data.items)) {
+  let data: { app?: string; items?: unknown[]; dismissed?: DismissedTitle[] } | null;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    data = null;
+  }
+  if (data?.app !== 'afterglow' || !Array.isArray(data.items)) {
     throw new Error('Not an Afterglow export file.');
   }
-  for (const item of data.items) {
+  const items = data.items.filter(isMediaItem);
+  if (items.length !== data.items.length) {
+    throw new Error('This export file is damaged, so nothing was imported.');
+  }
+  for (const item of items) {
     putItem(item);
     if (item.posterPath && !state.posterUrls[item.id]) cachePoster(item.id, item.posterPath);
   }
   const known = new Set(state.dismissed.map((d) => d.id));
-  const added = (data.dismissed ?? []).filter((d) => !known.has(d.id));
+  const added = (Array.isArray(data.dismissed) ? data.dismissed : []).filter((d) => !known.has(d.id));
   if (added.length) putDismissed([...state.dismissed, ...added]);
-  return data.items.length;
+  return items.length;
 }
 
 export async function clearAll(): Promise<void> {

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarClock, Check, ChevronDown, ChevronLeft, Play, RefreshCw, Trash2, X } from 'lucide-react';
+import { CalendarClock, Check, ChevronDown, ChevronLeft, Loader2, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
 import {
+  addItem,
   checkInNext,
+  hasItem,
   markSeason,
   markWatched,
   fillReleaseDate,
@@ -34,9 +36,10 @@ import {
   type EmotionId,
   type EpisodeInfo,
   type MediaItem,
+  type MediaType,
   type WatchStatus,
 } from '../engine/types.ts';
-import { fetchEpisodeDetails, fetchSeasonDetails, IMG, type EpisodeDetails } from '../engine/tmdb.ts';
+import { fetchEpisodeDetails, fetchFullItem, fetchSeasonDetails, IMG, type EpisodeDetails, type SearchResult } from '../engine/tmdb.ts';
 import { localToday } from '../engine/schedule.ts';
 import { EmotionPicker, EmotionPopSheet, Poster, ProgressBar, Sheet, Skeleton, StarRating, STATUS_LABEL } from './ui.tsx';
 
@@ -61,7 +64,7 @@ function seasonSummary(done: number, total: number, toAir: number): string {
   return `${total - toAir} aired${upcoming}`;
 }
 
-export function SeasonBlock({
+function SeasonBlock({
   item, seasonN, beforeChange,
 }: { item: MediaItem; seasonN: number; beforeChange?: () => void }) {
   const season = item.seasons?.find((s) => s.n === seasonN);
@@ -124,16 +127,16 @@ export function SeasonBlock({
 
   return (
     <div className="overflow-hidden rounded-2xl border border-line bg-panel">
-      <button onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 p-3.5">
-        <div className="min-w-0 flex-1 text-left">
+      <div className="relative flex items-center gap-3 p-3.5">
+        {/* covers the whole header; the tick sits above it, since a button can't hold another button */}
+        <button onClick={() => setOpen(!open)} aria-expanded={open} className="min-w-0 flex-1 text-left after:absolute after:inset-0">
           <p className="truncate font-semibold">{shortSeasonName(season.name)}</p>
           <p className="font-mono text-[11px] text-dim">
             {seasonSummary(done, season.episodes.length, toAir)}
           </p>
-        </div>
+        </button>
         <button
-          onClick={(e) => {
-            e.stopPropagation();
+          onClick={() => {
             if (allDone) {
               beforeChange?.();
               markSeason(item.id, season.n, false);
@@ -145,14 +148,14 @@ export function SeasonBlock({
           }}
           disabled={aired.length === 0}
           aria-label={allDone ? 'Unmark season' : 'Mark season watched'}
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-30 ${
+          className={`relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-30 ${
             allDone ? 'glow-gradient border-transparent text-ink' : 'border-line text-dim'
           }`}
         >
           <Check size={16} />
         </button>
         <ChevronDown size={18} className={`shrink-0 text-dim transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
+      </div>
 
       {open && (
         <div className="border-t border-line">
@@ -400,7 +403,7 @@ function NotReleased({ when }: { when: string }) {
   );
 }
 
-export function ProgressCard({ item }: { item: MediaItem }) {
+function ProgressCard({ item }: { item: MediaItem }) {
   const [pending, setPending] = useState<{ season: number; episode: number; name: string } | null>(null);
   const next = useMemo(() => nextEpisode(item), [item]);
   const progress = progressOf(item);
@@ -461,17 +464,49 @@ export function ProgressCard({ item }: { item: MediaItem }) {
   );
 }
 
-export function DetailScreen({ id, onBack }: { id: string; onBack: () => void }) {
+type FullItem = Awaited<ReturnType<typeof fetchFullItem>>;
+
+// Kept for the session so reopening a title that isn't in the library doesn't refetch it and every season
+const fullCache = new Map<string, Promise<FullItem>>();
+
+function loadFull(type: MediaType, tmdbId: number): Promise<FullItem> {
+  const key = `${type}-${tmdbId}`;
+  let p = fullCache.get(key);
+  if (!p) {
+    p = fetchFullItem(type, tmdbId);
+    p.catch(() => fullCache.delete(key));
+    fullCache.set(key, p);
+  }
+  return p;
+}
+
+// With `preview` it can show a title that isn't in the library yet, so adding it happens in place
+export function DetailScreen({ id, preview, onBack }: { id: string; preview?: SearchResult; onBack: () => void }) {
   const { items, posterUrls } = useStore();
-  const item = items[id];
+  const item: MediaItem | undefined = items[id];
+  const [full, setFull] = useState<FullItem | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [backdropLoaded, setBackdropLoaded] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pickingStatus, setPickingStatus] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState('');
+  const inLibrary = Boolean(item);
 
   useEffect(() => {
     fillReleaseDate(id).catch(() => {});
   }, [id]);
+
+  useEffect(() => {
+    if (inLibrary || !preview) return;
+    let live = true;
+    loadFull(preview.type, preview.tmdbId)
+      .then((f) => live && setFull(f))
+      .catch((e: unknown) => live && setLoadError(e instanceof Error ? e.message : 'Could not load this title.'));
+    return () => {
+      live = false;
+    };
+  }, [inLibrary, preview?.type, preview?.tmdbId]);
 
   const refresh = async () => {
     if (refreshing) return;
@@ -488,20 +523,49 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
     }
   };
 
-  if (!item) return null;
-  const unreleased = item.type === 'movie' && !item.watchedAt && !isReleased(item, localToday());
+  const shown = item ?? full ?? preview;
+  if (!shown) return null;
+  const details = item ?? full;
+  const loading = !details && !loadError;
+  const today = localToday();
+  const unreleased = item?.type === 'movie' && !item.watchedAt && !isReleased(item, today);
+  const glow = item?.emotion ? emotionById(item.emotion).color : '#FFB454';
+  const overview = details?.overview || shown.overview;
 
-  const glow = item.emotion ? emotionById(item.emotion).color : '#FFB454';
-
+  const add = () => {
+    if (full && !hasItem(full.type, full.tmdbId)) addItem(full);
+  };
+  // until it's added, the fetched details stand in as an unwatched item
+  const seasonsItem: MediaItem | undefined = item ?? (full ? { ...full, status: 'plan', rating: 0, note: '', addedAt: 0 } : undefined);
+  const seasons = seasonsItem?.seasons?.filter((s) => s.episodes.length > 0) ?? [];
+  const regular = seasons.filter((s) => s.n > 0);
+  const episodeCount = regular.reduce((sum, s) => sum + s.episodes.length, 0);
 
   return (
     <div className="pb-28">
       {/* backdrop header */}
       <div className="relative h-52 w-full overflow-hidden">
-        {item.backdropPath ? (
-          <img src={IMG(item.backdropPath, 'w780')} alt="" className="h-full w-full object-cover opacity-60" />
+        {/* the list already loaded this poster, so it shows at once while the details and backdrop load */}
+        {!inLibrary && preview?.posterPath && !backdropLoaded && (
+          <img
+            src={IMG(preview.posterPath)}
+            alt=""
+            className={`absolute inset-0 h-full w-full scale-110 object-cover opacity-40 blur-xl ${loading ? 'motion-safe:animate-pulse' : ''}`}
+          />
+        )}
+        {details?.backdropPath ? (
+          <img
+            src={IMG(details.backdropPath, 'w780')}
+            alt=""
+            onLoad={() => setBackdropLoaded(true)}
+            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${
+              inLibrary || backdropLoaded ? 'opacity-60' : 'opacity-0'
+            }`}
+          />
         ) : (
-          <div className="h-full w-full" style={{ background: `radial-gradient(circle at 30% 20%, ${glow}33, transparent 70%)` }} />
+          !(preview?.posterPath && !inLibrary) && (
+            <div className="h-full w-full" style={{ background: `radial-gradient(circle at 30% 20%, ${glow}33, transparent 70%)` }} />
+          )
         )}
         <div className="absolute inset-0 bg-linear-to-t from-ink via-ink/40 to-transparent" />
         <button
@@ -511,35 +575,37 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
         >
           <ChevronLeft size={22} />
         </button>
-        <div className="absolute top-4 right-4 flex items-center gap-2">
-          {refreshMsg && (
-            <span className="animate-pop-in rounded-full bg-ink/70 px-3 py-1.5 text-xs font-semibold text-ember backdrop-blur-sm">
-              {refreshMsg}
-            </span>
-          )}
-          <button
-            onClick={() => void refresh()}
-            aria-label="Check for new episodes"
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-ink/60 text-dim backdrop-blur-sm"
-          >
-            <RefreshCw size={18} className={refreshing ? 'animate-spin text-ember' : ''} />
-          </button>
-          <button
-            onClick={() => setConfirmDelete(true)}
-            aria-label="Remove from library"
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-ink/60 text-dim backdrop-blur-sm"
-          >
-            <Trash2 size={18} />
-          </button>
-        </div>
+        {item && (
+          <div className="absolute top-4 right-4 flex items-center gap-2">
+            {refreshMsg && (
+              <span className="animate-pop-in rounded-full bg-ink/70 px-3 py-1.5 text-xs font-semibold text-ember backdrop-blur-sm">
+                {refreshMsg}
+              </span>
+            )}
+            <button
+              onClick={() => void refresh()}
+              aria-label="Check for new episodes"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-ink/60 text-dim backdrop-blur-sm"
+            >
+              <RefreshCw size={18} className={refreshing ? 'animate-spin text-ember' : ''} />
+            </button>
+            <button
+              onClick={() => setConfirmDelete(true)}
+              aria-label="Remove from library"
+              className="flex h-10 w-10 items-center justify-center rounded-full bg-ink/60 text-dim backdrop-blur-sm"
+            >
+              <Trash2 size={18} />
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="relative -mt-16 flex items-end gap-4 px-4">
-        <Poster item={item} posterUrl={posterUrls[item.id]} className="h-36 w-24 shrink-0 rounded-xl border border-line shadow-xl" />
+        <Poster item={shown} posterUrl={posterUrls[id]} className="h-36 w-24 shrink-0 rounded-xl border border-line shadow-xl" />
         <div className="min-w-0 pb-1">
-          <h1 className="text-xl leading-tight font-bold">{item.title}</h1>
+          <h1 className="text-xl leading-tight font-bold">{shown.title}</h1>
           <p className="mt-1 font-mono text-[11px] text-dim">
-            {[item.isAnime ? 'Anime' : item.type === 'tv' ? 'TV' : 'Movie', item.year, ...item.genres.slice(0, 2)]
+            {[shown.isAnime ? 'Anime' : shown.type === 'tv' ? 'TV' : 'Movie', shown.year, ...(details?.genres.slice(0, 2) ?? [])]
               .filter(Boolean)
               .join(' · ')}
           </p>
@@ -547,102 +613,146 @@ export function DetailScreen({ id, onBack }: { id: string; onBack: () => void })
       </div>
 
       <div className="mt-5 flex flex-col gap-5 px-4">
-        {/* status row */}
-        <button
-          onClick={() => setPickingStatus(true)}
-          aria-haspopup="dialog"
-          className="glow-gradient flex items-center gap-1 self-start rounded-full px-3.5 py-1.5 text-xs font-semibold text-ink"
-        >
-          {STATUS_LABEL[item.status]}
-          <ChevronDown size={14} />
-        </button>
-        {pickingStatus && (
-          <StatusSheet
-            title={item.title}
-            current={item.status}
-            out={isOut(item, localToday())}
-            onPick={(s) => { setStatus(id, s); setPickingStatus(false); }}
-            onClose={() => setPickingStatus(false)}
-          />
-        )}
+        {item ? (
+          <>
+            {/* status row */}
+            <button
+              onClick={() => setPickingStatus(true)}
+              aria-haspopup="dialog"
+              className="glow-gradient animate-pop-in flex items-center gap-1 self-start rounded-full px-3.5 py-1.5 text-xs font-semibold text-ink"
+            >
+              {STATUS_LABEL[item.status]}
+              <ChevronDown size={14} />
+            </button>
+            {pickingStatus && (
+              <StatusSheet
+                title={item.title}
+                current={item.status}
+                out={isOut(item, today)}
+                onPick={(s) => { setStatus(id, s); setPickingStatus(false); }}
+                onClose={() => setPickingStatus(false)}
+              />
+            )}
 
-        {/* the check-in loop */}
-        {item.type === 'tv' ? (
-          <ProgressCard item={item} />
-        ) : unreleased ? (
-          <div className="rounded-3xl border border-line bg-panel p-4">
-            <NotReleased when={`Releases ${airLabel(item.releaseDate, localToday())}`} />
-          </div>
+            {/* the check-in loop */}
+            {item.type === 'tv' ? (
+              <ProgressCard item={item} />
+            ) : unreleased ? (
+              <div className="rounded-3xl border border-line bg-panel p-4">
+                <NotReleased when={`Releases ${airLabel(item.releaseDate, today)}`} />
+              </div>
+            ) : (
+              <button
+                onClick={() => toggleMovieWatched(id)}
+                className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 font-bold transition-transform active:scale-[0.98] ${
+                  item.watchedAt ? 'border border-line bg-panel text-dim' : 'glow-gradient text-ink'
+                }`}
+              >
+                <Check size={18} />
+                {item.watchedAt ? `Watched ${new Date(item.watchedAt).toLocaleDateString()}` : 'Mark as watched'}
+              </button>
+            )}
+          </>
         ) : (
-          <button
-            onClick={() => toggleMovieWatched(id)}
-            className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 font-bold transition-transform active:scale-[0.98] ${
-              item.watchedAt ? 'border border-line bg-panel text-dim' : 'glow-gradient text-ink'
-            }`}
-          >
-            <Check size={18} />
-            {item.watchedAt ? `Watched ${new Date(item.watchedAt).toLocaleDateString()}` : 'Mark as watched'}
-          </button>
+          <>
+            <button
+              onClick={add}
+              disabled={!full}
+              className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 font-bold transition-transform active:scale-[0.98] ${
+                full ? 'glow-gradient text-ink' : 'border border-line bg-panel text-dim'
+              }`}
+            >
+              {full ? <Plus size={18} /> : loadError ? null : <Loader2 size={18} className="animate-spin" />}
+              {full ? 'Add to library' : loadError ? 'Unavailable' : 'Loading…'}
+            </button>
+
+            {loadError && <p className="text-sm text-rose">{loadError}</p>}
+
+            {loading && (
+              <div role="status" aria-label="Loading details" className="flex flex-col gap-5">
+                <Skeleton className="mx-1 h-3 w-2/5 rounded-full" />
+                {shown.type === 'tv' && (
+                  <div className="flex flex-col gap-2.5">
+                    <Skeleton className="mx-1 h-3 w-20 rounded-full" />
+                    {[0, 1, 2].map((i) => (
+                      <Skeleton key={i} className="h-[66px] rounded-2xl" />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {full && (full.type === 'tv' || full.runtime) && (
+              <p className="px-1 font-mono text-[11px] text-dim">
+                {full.type === 'tv'
+                  ? `${regular.length} season${regular.length === 1 ? '' : 's'} · ${episodeCount} episode${episodeCount === 1 ? '' : 's'}${
+                      full.airing?.status ? ` · ${full.airing.status}` : ''
+                    }`
+                  : `${full.runtime} min`}
+              </p>
+            )}
+          </>
         )}
 
-        {/* seasons */}
-        {item.type === 'tv' && item.seasons && (
+        {/* seasons: ticking an episode of a title that isn't in the library adds it first */}
+        {seasonsItem && seasons.length > 0 && (
           <div className="flex flex-col gap-2.5">
             <p className="px-1 font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Episodes</p>
-            {item.seasons
-              .filter((s) => s.episodes.length > 0)
-              .map((s) => (
-                <SeasonBlock key={s.n} item={item} seasonN={s.n} />
-              ))}
+            {seasons.map((s) => (
+              <SeasonBlock key={s.n} item={seasonsItem} seasonN={s.n} beforeChange={item ? undefined : add} />
+            ))}
           </div>
         )}
 
         {/* rating + feeling */}
-        <div className="rounded-3xl border border-line bg-panel p-4">
-          <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Your verdict</p>
-          <div className="mt-3 flex justify-center">
-            <StarRating value={item.rating} onChange={(v) => setRating(id, v)} />
+        {item && (
+          <div className="animate-pop-in rounded-3xl border border-line bg-panel p-4">
+            <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Your verdict</p>
+            <div className="mt-3 flex justify-center">
+              <StarRating value={item.rating} onChange={(v) => setRating(id, v)} />
+            </div>
+            <p className="mt-4 mb-2 text-sm font-semibold text-dim">Overall feeling</p>
+            <EmotionPicker value={item.emotion} onPick={(e) => setEmotion(id, e)} />
+            <textarea
+              key={item.note}
+              defaultValue={item.note}
+              onBlur={(e) => setNote(id, e.target.value)}
+              placeholder="How do you feel about it? Notes, hot takes, favorite arcs…"
+              rows={3}
+              className="mt-4 w-full resize-none rounded-xl border border-line bg-panel-2 p-3 text-sm outline-none placeholder:text-dim focus:border-ember"
+            />
           </div>
-          <p className="mt-4 mb-2 text-sm font-semibold text-dim">Overall feeling</p>
-          <EmotionPicker value={item.emotion} onPick={(e) => setEmotion(id, e)} />
-          <textarea
-            defaultValue={item.note}
-            onBlur={(e) => setNote(id, e.target.value)}
-            placeholder="How do you feel about it? Notes, hot takes, favorite arcs…"
-            rows={3}
-            className="mt-4 w-full resize-none rounded-xl border border-line bg-panel-2 p-3 text-sm outline-none placeholder:text-dim focus:border-ember"
-          />
-        </div>
+        )}
 
-        {item.overview && (
+        {overview && (
           <div className="px-1">
             <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Synopsis</p>
-            <p className="mt-2 text-sm leading-relaxed text-dim">{item.overview}</p>
+            <p className="mt-2 text-sm leading-relaxed text-dim">{overview}</p>
           </div>
         )}
       </div>
 
-      {confirmDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/70 px-6 backdrop-blur-sm" onClick={() => setConfirmDelete(false)}>
-          <div className="animate-pop-in w-full max-w-sm rounded-3xl border border-line bg-panel p-5" onClick={(e) => e.stopPropagation()}>
-            <p className="text-lg font-semibold">Remove "{item.title}"?</p>
-            <p className="mt-1 text-sm text-dim">Check-ins, rating, and notes for this title are deleted.</p>
-            <div className="mt-4 flex gap-2">
-              <button onClick={() => setConfirmDelete(false)} className="flex-1 rounded-xl border border-line py-2.5 font-semibold text-dim">
-                Keep it
-              </button>
-              <button
-                onClick={() => {
-                  removeItem(id);
-                  onBack();
-                }}
-                className="flex-1 rounded-xl bg-rose py-2.5 font-semibold text-ink"
-              >
-                Remove
-              </button>
-            </div>
+      {confirmDelete && item && (
+        <Sheet label={`Remove ${item.title}?`} onClose={() => setConfirmDelete(false)} className="rounded-3xl border border-line bg-panel p-5 shadow-2xl">
+          <p className="text-lg font-semibold">Remove "{item.title}"?</p>
+          <p className="mt-1 text-sm text-dim">Check-ins, rating, and notes for this title are deleted.</p>
+          <div className="mt-4 flex gap-2">
+            <button onClick={() => setConfirmDelete(false)} className="flex-1 rounded-xl border border-line py-2.5 font-semibold text-dim">
+              Keep it
+            </button>
+            <button
+              onClick={() => {
+                setConfirmDelete(false);
+                removeItem(id);
+                // opened from search or Explore, it goes back to how it looked before it was added
+                if (!preview) onBack();
+              }}
+              className="flex-1 rounded-xl bg-rose py-2.5 font-semibold text-ink"
+            >
+              Remove
+            </button>
           </div>
-        </div>
+        </Sheet>
       )}
     </div>
   );
