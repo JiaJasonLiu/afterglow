@@ -26,6 +26,7 @@ import {
   countableEpisodes,
   hasAired,
   hasPremiered,
+  isFullyWatched,
   isOut,
   isReleased,
   nextEpisode,
@@ -360,8 +361,11 @@ function CatchUpSheet({
 }
 
 function StatusSheet({
-  title, current, out, onPick, onClose,
-}: { title: string; current: WatchStatus; out: boolean; onPick: (s: WatchStatus) => void; onClose: () => void }) {
+  item, out, onPick, onClose,
+}: { item: MediaItem; out: boolean; onPick: (s: WatchStatus) => void; onClose: () => void }) {
+  const { title, status: current } = item;
+  const movie = item.type === 'movie';
+  const done = isFullyWatched(item);
   return (
     <Sheet label={`Status for ${title}`} onClose={onClose} className="rounded-3xl border border-line bg-panel p-5 shadow-2xl">
       <p className="text-center text-xs font-semibold tracking-[0.2em] text-dim uppercase">Status</p>
@@ -369,20 +373,26 @@ function StatusSheet({
       <div className="mt-4 flex flex-col gap-2">
         {STATUS_ORDER.map((s) => {
           const automatic = s === 'completed';
-          const tooSoon = s === 'watching' && !out;
+          const tooSoon = !done && s === 'watching' && !out;
+          // Completed and fully watched go together: one can't be picked without the other
+          const unavailable = automatic !== done || tooSoon;
           return (
             <button
               key={s}
               onClick={() => onPick(s)}
-              disabled={automatic || tooSoon}
+              disabled={unavailable}
               aria-pressed={s === current}
               className={`flex items-center justify-between rounded-xl border px-4 py-3 text-left font-semibold ${
                 s === current ? 'glow-gradient border-transparent text-ink' : 'border-line text-dim'
-              } ${(automatic || tooSoon) && s !== current ? 'opacity-50' : ''}`}
+              } ${unavailable && s !== current ? 'opacity-50' : ''}`}
             >
               <span>
                 {STATUS_LABEL[s]}
-                {automatic && <span className="block text-xs font-normal">Set when you’ve watched every episode</span>}
+                {automatic && !done && (
+                  <span className="block text-xs font-normal">
+                    {movie ? 'Set when you mark it watched' : 'Set when you’ve watched every episode'}
+                  </span>
+                )}
                 {tooSoon && <span className="block text-xs font-normal">Available once it’s released</span>}
               </span>
               {s === current && <Check size={16} />}
@@ -390,6 +400,12 @@ function StatusSheet({
           );
         })}
       </div>
+      {done && (
+        <p className="mt-3 text-center text-xs text-dim">
+          {movie ? 'You’ve watched it' : 'You’ve watched every episode'}, so it’s Completed. Unmark {movie ? 'it' : 'an episode'} to
+          choose another status.
+        </p>
+      )}
     </Sheet>
   );
 }
@@ -626,8 +642,7 @@ export function DetailScreen({ id, preview, onBack }: { id: string; preview?: Se
             </button>
             {pickingStatus && (
               <StatusSheet
-                title={item.title}
-                current={item.status}
+                item={item}
                 out={isOut(item, today)}
                 onPick={(s) => { setStatus(id, s); setPickingStatus(false); }}
                 onClose={() => setPickingStatus(false)}

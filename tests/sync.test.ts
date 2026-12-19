@@ -270,6 +270,24 @@ console.log('✓ sync client tests passed');
   console.log('✓ partial push and version-only pull tests passed');
 }
 
+// ─── Completed and fully watched go together ────────────────────────────────
+{
+  await store.importJson(JSON.stringify({ app: 'afterglow', items: [movie(80), movie(81, { watchedAt: 5, status: 'onhold' })] }));
+  const status = (n: number) => store.getState().items[`movie-${n}`].status;
+  store.setStatus('movie-80', 'completed'); // not watched: Completed can't be picked
+  assert.equal(status(80), 'plan');
+  store.toggleMovieWatched('movie-80');
+  for (const s of ['plan', 'watching', 'onhold', 'dropped'] as const) store.setStatus('movie-80', s);
+  assert.equal(status(80), 'completed'); // watched: nothing else can be
+  store.toggleMovieWatched('movie-80');
+  store.setStatus('movie-80', 'onhold');
+  assert.equal(status(80), 'onhold');
+  // a title saved fully watched under another status can be put right
+  store.setStatus('movie-81', 'completed');
+  assert.equal(status(81), 'completed');
+  console.log('✓ status rule tests passed');
+}
+
 // ─── Edits that change nothing don't sync; a damaged import is refused whole ──
 {
   await syncNow();

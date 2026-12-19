@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Star } from 'lucide-react';
 import { EMOTIONS, emotionById, type EmotionId, type MediaItem } from '../engine/types.ts';
 import { IMG } from '../engine/tmdb.ts';
+import { useBackCloses } from '../hooks/useBackCloses.ts';
 
 // ─── Poster image with blob-cache fallback ──────────────────────────────────
 
@@ -104,6 +105,7 @@ export function Sheet({
   label, onClose, tall = false, className = '', children,
 }: { label: string; onClose: () => void; tall?: boolean; className?: string; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  useBackCloses(true, onClose);
   useEffect(() => {
     const d = ref.current;
     // StrictMode runs this twice in dev; a second showModal on an open dialog throws

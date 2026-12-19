@@ -6,7 +6,7 @@ const server = await startApp();
 const browser = await launch();
 const text = (page) => page.locator('#root').innerText();
 const setDefaultTimeout = (page) => page.setDefaultTimeout(4000);
-const only = process.env.SECTIONS ?? 'ABCDEFGH';
+const only = process.env.SECTIONS ?? 'ABCDEFGHI';
 
 // ───────────────────────── A. first run, search, add ─────────────────────────
 if (only.includes('A')) {
@@ -734,6 +734,90 @@ if (only.includes('H')) {
     expect(!t.includes('React to episodes you watch'), 'feelings chart empty despite a reaction');
   });
   await check('H9 no console errors or warnings', async () => {
+    const bad = state.console.filter((l) => !/Failed to load resource/.test(l));
+    expect(bad.length === 0 && state.pageErrors.length === 0, [...new Set([...bad, ...state.pageErrors])].join(' || '));
+  });
+  await ctx.close();
+}
+
+// ───────────────────────── I. status of a finished title; Back and sheets ───
+if (only.includes('I')) {
+  const { ctx, page, state } = await session(browser);
+  setDefaultTimeout(page);
+  await page.goto(BASE);
+  await nav(page, 'Explore');
+  await page.getByPlaceholder('Shows, anime, movies…').fill('old');
+  await page.getByRole('button', { name: 'Add Old Classic' }).click();
+  await page.getByRole('button', { name: 'In library' }).waitFor();
+  await page.getByRole('button', { name: /Old Classic/ }).first().click();
+  await page.getByRole('button', { name: 'Mark season watched', exact: true }).click();
+  await page.getByRole('button', { name: 'Completed' }).waitFor();
+  const dlg = page.getByRole('dialog');
+  await check('I1 a fully watched show stays Completed: no other status can be picked, and the sheet says why', async () => {
+    await page.getByRole('button', { name: 'Completed' }).click();
+    for (const name of ['Watchlist', 'Watching', 'On hold', 'Dropped']) {
+      expect(await dlg.getByRole('button', { name, exact: true }).isDisabled(), `${name} can be picked`);
+    }
+    await dlg.getByText(/You’ve watched every episode, so it’s Completed\. Unmark an episode/).waitFor();
+    await shot(page, 'I1-status-finished');
+  });
+  await check('I2 Back closes the sheet and leaves the title open; Back again closes the title', async () => {
+    await page.goBack();
+    await until(async () => (await dlg.count()) === 0, 'sheet still open');
+    await page.getByText('2/2 eps').waitFor();
+    await page.goBack();
+    await page.getByRole('heading', { name: 'Explore' }).waitFor();
+    expect(page.url().startsWith(BASE), 'left the app');
+  });
+  await check('I3 unmarking an episode frees the status again', async () => {
+    await page.getByRole('button', { name: /Old Classic/ }).first().click();
+    await page.getByRole('button', { name: 'Unmark season', exact: true }).click();
+    await page.getByRole('button', { name: 'Watchlist' }).click();
+    await dlg.getByRole('button', { name: 'On hold', exact: true }).click();
+    await page.getByRole('button', { name: 'On hold' }).waitFor();
+    await until(() => serverItem(state, 'tv-101')?.status === 'onhold', 'status not synced');
+  });
+  await check('I4 a sheet closed on screen leaves no stale entry: one Back still closes the title', async () => {
+    await page.getByRole('button', { name: 'On hold' }).click();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Remove from library' }).click();
+    await dlg.getByRole('button', { name: 'Keep it' }).click();
+    await page.waitForTimeout(200);
+    await page.goBack();
+    await page.getByRole('heading', { name: 'Explore' }).waitFor();
+    await page.waitForTimeout(200);
+    expect(page.url().startsWith(BASE) && (await page.locator('nav').count()) === 1, 'Back went too far');
+  });
+  await check('I5 Back closes the feeling sheet after a check-in, keeping the check-in', async () => {
+    await page.getByRole('button', { name: /Old Classic/ }).first().click();
+    await page.getByRole('button', { name: 'Mark S1E1 watched' }).click();
+    await dlg.waitFor();
+    await page.goBack();
+    await until(async () => (await dlg.count()) === 0, 'sheet still open');
+    await page.getByText('1/2 eps').waitFor();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+  });
+  await check('I6 Back closes the Library filter sheet without leaving the Library', async () => {
+    await nav(page, 'Library');
+    await page.getByRole('button', { name: 'Filters' }).click();
+    await dlg.waitFor();
+    await page.goBack();
+    await until(async () => (await dlg.count()) === 0, 'filter sheet still open');
+    await page.getByRole('heading', { name: 'Afterglow' }).waitFor();
+    expect(page.url().startsWith(BASE), 'left the app');
+  });
+  await check('I7 a watched movie stays Completed too', async () => {
+    await nav(page, 'Explore');
+    await page.getByPlaceholder('Shows, anime, movies…').fill('night');
+    await page.getByRole('button', { name: /Night Drive/ }).first().click();
+    await page.getByRole('button', { name: 'Add to library' }).click();
+    await page.getByRole('button', { name: 'Mark as watched' }).click();
+    await page.getByRole('button', { name: 'Completed' }).click();
+    expect(await dlg.getByRole('button', { name: 'Watchlist', exact: true }).isDisabled(), 'Watchlist can be picked');
+    await dlg.getByText(/You’ve watched it, so it’s Completed\. Unmark it/).waitFor();
+    await page.keyboard.press('Escape');
+  });
+  await check('I8 no console errors or warnings', async () => {
     const bad = state.console.filter((l) => !/Failed to load resource/.test(l));
     expect(bad.length === 0 && state.pageErrors.length === 0, [...new Set([...bad, ...state.pageErrors])].join(' || '));
   });

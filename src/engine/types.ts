@@ -137,12 +137,15 @@ export function progressOf(item: MediaItem): number {
   return total === 0 ? 0 : watchedCount(item) / total;
 }
 
+export function isFullyWatched(item: MediaItem): boolean {
+  const total = totalCount(item);
+  return total > 0 && watchedCount(item) >= total;
+}
+
 /** Completed follows what's watched: every non-special episode (or the movie) watched, and nothing else */
 export function completionStatus(item: MediaItem): WatchStatus {
-  const done = watchedCount(item);
-  const total = totalCount(item);
-  if (total > 0 && done >= total) return 'completed';
-  if (item.status === 'completed') return done > 0 ? 'watching' : 'plan';
+  if (isFullyWatched(item)) return 'completed';
+  if (item.status === 'completed') return watchedCount(item) > 0 ? 'watching' : 'plan';
   return item.status;
 }
 

@@ -1,24 +1,23 @@
-// The phone's Back gesture closes what's open (a title, a preview) instead of leaving the app.
-// Whatever is open shares one history entry, pushed when the first thing opens.
+// The phone's Back gesture closes the topmost thing that's open (a sheet, then the title under it)
+// instead of leaving the app. Each open thing owns one history entry.
 import { useEffect, useRef } from 'react';
 
-const ENTRY = { afterglowOverlay: true };
-
-let openCount = 0;
-let hasEntry = false;
-let skipNextPop = false;
-const closers = new Set<() => void>();
+// what's open, bottom to top
+const closers: (() => void)[] = [];
+// history entries pushed for them
+let entries = 0;
+// popstate events caused by taking entries off again, not by the user going back
+let ownPops = 0;
 
 function reconcile() {
   try {
-    if (openCount > 0 && !hasEntry) {
-      window.history.pushState(ENTRY, '');
-      hasEntry = true;
-    } else if (openCount === 0 && hasEntry) {
-      // closed from the screen, not by Back: take the entry off again
-      hasEntry = false;
-      skipNextPop = true;
-      window.history.back();
+    while (entries < closers.length) window.history.pushState({ afterglowOverlay: ++entries }, '');
+    if (entries > closers.length) {
+      // closed from the screen, not by Back: take its entries off again
+      const extra = entries - closers.length;
+      entries = closers.length;
+      ownPops++;
+      window.history.go(-extra);
     }
   } catch {
     // sandboxed previews refuse history changes; Back just isn't handled there
@@ -27,15 +26,17 @@ function reconcile() {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('popstate', () => {
-    if (skipNextPop) {
-      skipNextPop = false;
+    if (ownPops > 0) {
+      ownPops--;
       return;
     }
-    hasEntry = false;
-    for (const close of [...closers]) close();
+    if (entries === 0) return;
+    entries--;
+    closers[closers.length - 1]?.();
   });
-  // a reload keeps the entry but not what was open, which would make the next Back do nothing
-  if (window.history.state?.afterglowOverlay) window.history.back();
+  // a reload keeps the entries but not what was open, which would make the next Backs do nothing
+  const stale = window.history.state?.afterglowOverlay;
+  if (typeof stale === 'number' && stale > 0) window.history.go(-stale);
 }
 
 export function useBackCloses(open: boolean, close: () => void) {
@@ -44,13 +45,11 @@ export function useBackCloses(open: boolean, close: () => void) {
   useEffect(() => {
     if (!open) return;
     const closer = () => closeRef.current();
-    closers.add(closer);
-    openCount++;
-    // after the commit, so one thing closing as another opens keeps the entry
+    closers.push(closer);
+    // after the commit, so one sheet closing as another opens reuses the entry
     queueMicrotask(reconcile);
     return () => {
-      closers.delete(closer);
-      openCount--;
+      closers.splice(closers.indexOf(closer), 1);
       queueMicrotask(reconcile);
     };
   }, [open]);

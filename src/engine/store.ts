@@ -7,6 +7,7 @@ import {
   epKey,
   nextEpisode,
   completionStatus,
+  isFullyWatched,
   totalCount,
   watchedCount,
   type AppState,
@@ -155,7 +156,8 @@ export function removeItem(id: string) {
 
 export function setStatus(id: string, status: WatchStatus) {
   const item = state.items[id];
-  if (!item || status === 'completed' || item.status === status) return;
+  // Completed is for a fully watched title, and a fully watched title is nothing else
+  if (!item || item.status === status || (status === 'completed') !== isFullyWatched(item)) return;
   putItem({ ...item, status });
 }
 
