@@ -1,7 +1,7 @@
 // Headless engine tests — pure logic, no DOM, no IndexedDB.
 import assert from 'node:assert/strict';
 import {
-  airedEpisodes, completionStatus, earlierUnwatched, epKey, hasAired, hasPremiered, isOut, isReleased, nextEpisode, progressOf, shortSeasonName, totalCount, watchedCount, minutesWatched,
+  airedEpisodes, completionStatus, earlierUnwatched, epKey, hasAired, hasPremiered, isOut, isReleased, nextEpisode, progressOf, releasedProgress, shortSeasonName, totalCount, watchedCount, minutesWatched,
   type MediaItem,
 } from '../src/engine/types.ts';
 import { computeStats } from '../src/engine/stats.ts';
@@ -60,6 +60,20 @@ assert.deepEqual(
   ]}, '2026-12-13').map((ep) => ep.n),
   [1, 2],
 );
+
+// progress against what's out: unaired episodes don't count, specials never do, a watched undated one does
+const airingNow = (watched: MediaItem['watched'] = {}) => show({ watched, seasons: [
+  { n: 0, name: 'Specials', episodes: [{ n: 1, name: 'OVA', airDate: '2026-11-01' }] },
+  { n: 1, name: 'Season 1', episodes: [
+    { n: 1, name: 'a', airDate: '2026-12-06' }, { n: 2, name: 'b', airDate: '2026-12-13' },
+    { n: 3, name: 'c', airDate: '2026-12-20' }, { n: 4, name: 'd' },
+  ] },
+] });
+assert.deepEqual(releasedProgress(airingNow(), '2026-12-13'), { watched: 0, released: 2 });
+assert.deepEqual(releasedProgress(airingNow({ [epKey(1, 1)]: { at: 1 } }), '2026-12-13'), { watched: 1, released: 2 });
+assert.deepEqual(releasedProgress(airingNow({ [epKey(1, 1)]: { at: 1 }, [epKey(1, 2)]: { at: 1 } }), '2026-12-13'), { watched: 2, released: 2 });
+assert.deepEqual(releasedProgress(airingNow({ [epKey(1, 4)]: { at: 1 } }), '2026-12-13'), { watched: 1, released: 3 });
+assert.deepEqual(releasedProgress(airingNow(), '2026-12-01'), { watched: 0, released: 0 });
 
 // a season with a subtitle shows as S<n>; a bare "Season <n>" stays whole
 assert.equal(shortSeasonName('Season 17: Thousand-Year Blood War'), 'S17: Thousand-Year Blood War');
@@ -269,6 +283,20 @@ const splitAiring = airingShow(11, {
 });
 const splitEntry = buildSchedule([splitAiring], today).today[0];
 assert.deepEqual([splitEntry.season, splitEntry.episode, splitEntry.name], [2, 10, 'Episode 35']);
+
+// already aired: the last 7 days, oldest first, specials and dropped shows left out, ended shows kept
+const airedSched = buildSchedule([
+  airingShow(20, { airing: { status: 'Ended' }, seasons: [
+    { n: 0, name: 'Specials', episodes: [{ n: 1, name: 'OVA', airDate: '2026-12-12' }] },
+    { n: 1, name: 'S1', episodes: [
+      { n: 1, name: 'Too old', airDate: '2026-12-05' }, { n: 2, name: 'Week ago', airDate: '2026-12-06' },
+      { n: 3, name: 'Yesterday', airDate: '2026-12-12' }, { n: 4, name: 'Today', airDate: today }, { n: 5, name: 'Undated' },
+    ] },
+  ] }),
+  airingShow(21, { status: 'dropped', seasons: [{ n: 1, name: 'S1', episodes: [{ n: 1, name: 'x', airDate: '2026-12-12' }] }] }),
+], today);
+assert.deepEqual(airedSched.aired.map((e) => [e.name, e.daysAway]), [['Week ago', -7], ['Yesterday', -1]]);
+assert.deepEqual(sched.aired, []);
 
 console.log('✓ buildSchedule tests passed');
 

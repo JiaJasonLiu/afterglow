@@ -176,6 +176,20 @@ export function airedEpisodes(season: SeasonInfo, today: string): EpisodeInfo[] 
   return season.episodes.filter((ep) => hasAired(ep, today));
 }
 
+/** Progress against what's out so far; a watched episode counts as out even when TMDB has no date for it */
+export function releasedProgress(item: MediaItem, today: string): { watched: number; released: number } {
+  if (item.type === 'movie') return { watched: watchedCount(item), released: 1 };
+  const w = item.watched ?? {};
+  let watched = 0;
+  let released = 0;
+  for (const { season, ep } of countableEpisodes(item)) {
+    const seen = !!w[epKey(season, ep.n)];
+    if (seen) watched++;
+    if (seen || hasAired(ep, today)) released++;
+  }
+  return { watched, released };
+}
+
 /** Next unwatched episode in airing order, or null when caught up */
 export function nextEpisode(item: MediaItem): { season: number; ep: EpisodeInfo } | null {
   if (item.type !== 'tv') return null;

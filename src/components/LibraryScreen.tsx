@@ -1,15 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Check, Clapperboard, Pause, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
+import { Check, Clapperboard, Hourglass, Pause, SlidersHorizontal, X, type LucideIcon } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
 import {
   emotionById,
+  hasAired,
   nextEpisode,
-  progressOf,
-  totalCount,
-  watchedCount,
+  releasedProgress,
   type MediaItem,
   type WatchStatus,
 } from '../engine/types.ts';
+import { localToday } from '../engine/schedule.ts';
 import { Poster, ProgressBar, Sheet } from './ui.tsx';
 
 type KindFilter = 'all' | 'tv' | 'anime' | 'movie';
@@ -44,6 +44,8 @@ const STATUS_BADGE: Partial<Record<WatchStatus, { label: string; icon: LucideIco
   onhold: { label: 'On hold', icon: Pause, className: 'bg-cream text-ink' },
   dropped: { label: 'Dropped', icon: X, className: 'bg-ink/70 text-dim backdrop-blur-sm' },
 };
+
+const CAUGHT_UP_BADGE = { label: 'Caught up', icon: Hourglass, className: 'border border-ember bg-ink/70 text-ember backdrop-blur-sm' };
 
 const DEFAULT_STATUS: StatusFilter = 'watching';
 
@@ -165,9 +167,13 @@ function ActiveChip({ label, onClear }: { label: string; onClear: () => void }) 
 function LibraryCard({
   item, posterUrl, onOpen,
 }: { item: MediaItem; posterUrl?: string; onOpen: () => void }) {
-  const progress = progressOf(item);
+  const today = localToday();
+  const { watched, released } = releasedProgress(item, today);
+  const progress = released === 0 ? 0 : watched / released;
   const next = item.type === 'tv' ? nextEpisode(item) : null;
-  const badge = STATUS_BADGE[item.status];
+  const nextIsOut = !!next && hasAired(next.ep, today);
+  const caughtUp = item.type === 'tv' && released > 0 && watched >= released;
+  const badge = STATUS_BADGE[item.status] ?? (caughtUp ? CAUGHT_UP_BADGE : undefined);
   const glow = item.emotion ? emotionById(item.emotion).color : undefined;
 
   return (
@@ -204,12 +210,12 @@ function LibraryCard({
       <p className="truncate font-mono text-[11px] text-dim">
         {item.type === 'movie'
           ? item.watchedAt ? 'Watched' : (item.year ?? 'Movie')
-          : next
+          : nextIsOut
             ? `Next · S${next.season}E${next.ep.n}`
-            : totalCount(item) > 0
+            : watched > 0
               ? 'Caught up'
               : (item.year ?? '')}
-        {item.type === 'tv' && ` · ${watchedCount(item)}/${totalCount(item)}`}
+        {item.type === 'tv' && released > 0 && ` · ${watched}/${released}`}
       </p>
     </button>
   );

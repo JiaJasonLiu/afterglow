@@ -44,11 +44,14 @@ export function StatsPanel() {
         <p className="font-mono text-[11px] tracking-[0.2em] text-dim uppercase">Last 14 days</p>
         <div className="mt-3 flex h-20 items-end gap-1">
           {stats.recentDays.map((d, i) => (
-            <div key={i} className="flex flex-1 flex-col items-center gap-1">
-              <div
-                className={`w-full rounded-sm ${d.count > 0 ? 'glow-gradient' : 'bg-line'}`}
-                style={{ height: `${Math.max(6, (d.count / maxDay) * 100)}%` }}
-              />
+            <div key={i} className="flex h-full flex-1 flex-col items-center gap-1">
+              <div className="flex w-full flex-1 items-end">
+                <div
+                  className={`w-full rounded-sm ${d.count > 0 ? 'glow-gradient' : 'bg-line'}`}
+                  style={{ height: `${Math.max(6, (d.count / maxDay) * 100)}%` }}
+                  title={`${d.count} watched`}
+                />
+              </div>
               <span className="text-[9px] text-dim">{d.label}</span>
             </div>
           ))}

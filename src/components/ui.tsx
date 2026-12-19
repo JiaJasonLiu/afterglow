@@ -23,11 +23,13 @@ export function Poster({
 // ─── Progress bar with afterglow fill ───────────────────────────────────────
 
 export function ProgressBar({ value, className = '' }: { value: number; className?: string }) {
+  // Nearly done must not look done, and barely started must not look empty.
+  const percent = value <= 0 ? 0 : value >= 1 ? 100 : Math.min(92, Math.max(4, Math.round(value * 100)));
   return (
     <div className={`h-1 overflow-hidden rounded-full bg-line ${className}`}>
       <div
         className="glow-gradient h-full rounded-full transition-[width] duration-300"
-        style={{ width: `${Math.round(value * 100)}%` }}
+        style={{ width: `${percent}%` }}
       />
     </div>
   );

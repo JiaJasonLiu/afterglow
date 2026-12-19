@@ -1,9 +1,9 @@
-import { useEffect, type ReactNode, useMemo, useState } from 'react';
-import { CalendarClock } from 'lucide-react';
+import { useEffect, useLayoutEffect, type ReactNode, useMemo, useRef, useState } from 'react';
+import { CalendarClock, Check } from 'lucide-react';
 import { useStore } from '../hooks/useStore.ts';
 import { getState, refreshAiring } from '../engine/store.ts';
 import { buildSchedule, localToday, type ScheduleEntry } from '../engine/schedule.ts';
-import type { MediaItem } from '../engine/types.ts';
+import { epKey, type MediaItem } from '../engine/types.ts';
 import { Poster } from './ui.tsx';
 
 const BATCH = 5;
@@ -11,11 +11,12 @@ const BATCH = 5;
 function whenLabel(e: ScheduleEntry): string {
   if (e.daysAway === 0) return 'Today';
   if (e.daysAway === 1) return 'Tomorrow';
+  if (e.daysAway === -1) return 'Yesterday';
   const [y, m, d] = e.airDate.split('-').map(Number);
   const date = new Date(y, m - 1, d).toLocaleDateString(undefined, {
     weekday: 'short', day: 'numeric', month: 'short', year: y === new Date().getFullYear() ? undefined : 'numeric',
   });
-  return `${date} · in ${e.daysAway} days`;
+  return e.daysAway < 0 ? `${date} · ${-e.daysAway} days ago` : `${date} · in ${e.daysAway} days`;
 }
 
 function ShowRow({
@@ -69,13 +70,25 @@ export function ScheduleScreen({ onOpenItem }: { onOpenItem: (id: string) => voi
     };
   }, []);
 
+  // The past sits above Today, so open the page already scrolled past it.
+  const upcomingRef = useRef<HTMLDivElement>(null);
+  const hasAired = schedule.aired.length > 0;
+  useLayoutEffect(() => {
+    if (hasAired) upcomingRef.current?.scrollIntoView({ block: 'start' });
+  }, [hasAired]);
+
   const rows = (list: ScheduleEntry[]) =>
     list.map((e) => (
-      <ShowRow key={e.item.id} item={e.item} posterUrl={posterUrls[e.item.id]} onOpen={() => onOpenItem(e.item.id)}>
+      <ShowRow key={`${e.item.id}-${e.season}-${e.episode}`} item={e.item} posterUrl={posterUrls[e.item.id]} onOpen={() => onOpenItem(e.item.id)}>
         <p className="truncate text-sm text-dim">
           <span className="font-mono text-xs">S{e.season}·E{e.episode}</span> {e.name}
         </p>
-        <p className="mt-0.5 text-xs font-semibold text-ember">{whenLabel(e)}</p>
+        <p className={`mt-0.5 flex items-center gap-1 text-xs font-semibold ${e.daysAway < 0 ? 'text-dim' : 'text-ember'}`}>
+          {whenLabel(e)}
+          {e.daysAway < 0 && e.item.watched?.[epKey(e.season, e.episode)] && (
+            <Check size={12} aria-label="Watched" />
+          )}
+        </p>
       </ShowRow>
     ));
   const empty = Object.values(schedule).every((list) => list.length === 0);
@@ -98,6 +111,13 @@ export function ScheduleScreen({ onOpenItem }: { onOpenItem: (id: string) => voi
         </div>
       )}
 
+      {hasAired && <Section title="Aired this past week">{rows(schedule.aired)}</Section>}
+      <div ref={upcomingRef} className="scroll-mt-2" />
+      {hasAired && schedule.today.length === 0 && (
+        <Section title="Today">
+          <p className="text-sm text-dim">Nothing airing today.</p>
+        </Section>
+      )}
       {schedule.today.length > 0 && <Section title="Today">{rows(schedule.today)}</Section>}
       {schedule.tomorrow.length > 0 && <Section title="Tomorrow">{rows(schedule.tomorrow)}</Section>}
       {schedule.thisWeek.length > 0 && <Section title="This week">{rows(schedule.thisWeek)}</Section>}
